@@ -32,7 +32,7 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "Pas de clé Cloudflare : serveur non déployé (mode démo local)"; echo "api_url=" >> $GITHUB_OUTPUT; exit 0; fi
           cd cloudflare
           npx --yes wrangler@3 d1 create re-uuind || echo "(la base existe déjà)"
-          DBID=$(npx --yes wrangler@3 d1 info re-uuind --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).uuid))")
+          DBID=$(npx --yes wrangler@3 d1 list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s.slice(s.search(/\\[\\s*[\\n{]/)));console.log(a.find(x=>x.name==='re-uuind').uuid)})")
           sed -i "s/REMPLACE-PAR-TON-ID/$DBID/" wrangler.toml
           npx --yes wrangler@3 d1 execute re-uuind --remote --file=schema.sql
           OUT=$(npx --yes wrangler@3 deploy 2>&1); echo "$OUT"
