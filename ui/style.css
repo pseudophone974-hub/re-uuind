@@ -231,9 +231,9 @@ body[data-tab=sched]{--hue:190,110,210}body[data-tab=notes]{--hue:245,165,80}bod
 .card,.ev,.box,.kpi,.opt{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.1));border:1px solid rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 rgba(0,0,0,.18),0 8px 14px rgba(0,0,0,.2)}
 *{text-shadow:none!important}
 /* barre ronde du portrait : plus haute, le nom descend */
-@media (orientation:portrait){#rail{height:126px}}
-#rcv{top:-70px;height:calc(100% + 70px)}
-#rlabel{bottom:7px!important}
+@media (orientation:portrait){#rail{height:104px}}
+#rcv{top:-84px;height:calc(100% + 84px)}
+#rlabel{bottom:15px!important}
 /* accueil : un seul petit canvas dans la rangée de tuiles */
 #hcv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 .tiles{position:relative;display:block;padding:0}
@@ -335,7 +335,21 @@ body .ev.k-linked{background:linear-gradient(180deg,rgba(84,160,255,.62),rgba(50
 .ev .chip{background:rgba(0,0,0,.22)}
 @media (max-width:560px){.hs{display:none}}
 
-/* v7 : barre du bas a sa taille d'origine, nom decolle du bord */
+/* v8 : barre d'état du téléphone libre, cubes dans le cadre, animation jouée une seule fois, calendrier de copie */
+:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
+html.android{--sat:max(env(safe-area-inset-top,0px),34px);--sab:max(env(safe-area-inset-bottom,0px),14px)}
+@media (orientation:portrait){#app{padding-top:calc(12px + var(--sat));padding-bottom:calc(12px + var(--sab))}}
+@media (orientation:landscape){html.android #app{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}}
+#hbtn{top:calc(6px + var(--sat))}
+#modal{padding-top:calc(18px + var(--sat));padding-bottom:calc(18px + var(--sab))}
+#toast{margin-bottom:var(--sab)}
 @media (orientation:portrait){#rail{height:104px}}
-#rcv{top:-84px;height:calc(100% + 84px)}
-#rlabel{bottom:15px!important}
+#rcv{top:-60px!important;height:calc(100% + 60px)!important}
+#rlabel{bottom:12px!important}
+.page.on.settled{animation:none!important}
+.cpcal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
+.cpcal b{font-size:12px;opacity:.6;padding:4px 0}
+.cpcal button{aspect-ratio:1;border-radius:50%;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font-weight:700;position:relative;color:inherit}
+.cpcal button.today{border-color:#fff}
+.cpcal button.has::after{content:'';position:absolute;left:50%;bottom:4px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--ok)}
+.cpcal button.on{background:#fff;color:#2a2f4a}
