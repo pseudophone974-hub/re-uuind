@@ -1,0 +1,109 @@
+// Couche réseau. Sans URL de serveur => mode démo 100 % local (comptes fictifs).
+// Avec l'URL de ton Worker Cloudflare (réglages) => vrai mode en ligne.
+import { get, uid, iso, addDays, mondayOf, putBlob, getBlob } from './store.js';
+import { CONFIG } from './config.js';
+
+const DEFAULT_AVG = { boy: 35, girl: 75 }; // jours, utilisé tant que peu de données communautaires
+
+async function http(path, method = 'GET', body) {
+  const s = get();
+  const r = await fetch(apiUrl().replace(/\/$/, '') + path, {
+    method, headers: { 'content-type': 'application/json', 'x-token': s.profile.token || '' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+
+// ===== mode démo local =====
+const MK = 're-uuind:mock';
+const demoSchedule = [
+  ['Maths', 0, '08:00', '10:00'], ['EPS', 0, '10:15', '12:00', 'Tenue de sport'], ['Atelier labo', 1, '09:00', '12:00', 'EPI'],
+  ['Anglais', 2, '08:00', '09:30'], ['Topographie', 3, '13:30', '16:30'], ['Physique', 4, '08:00', '11:00'],
+];
+function mockDb() {
+  let db = JSON.parse(localStorage.getItem(MK) || 'null');
+  if (db) return db;
+  const mon = iso(mondayOf(new Date()));
+  const mkUser = (handle, emoji, color, share, seen = 0) => ({ handle, emoji, color, share, seen, followers: [], schedule: demoSchedule.map(([title, d, start, end, need]) => ({ id: uid(), cat: 'pro', title, date: iso(addDays(new Date(mon + 'T12:00'), d)), start, end, repeat: 'weekly', need })) });
+  db = {
+    users: { lea: mkUser('lea', '🐸', '#7fe3a0', true, 1), noah: mkUser('noah', '🦊', '#ffb36b', true, -600e3), ines: mkUser('ines', '🐙', '#ff9ec2', false, -3 * 3600e3) },
+    posts: [], polls: [], likes: {}, stats: { boy: [28, 35, 42, 30, 38], girl: [60, 90, 75, 70] },
+  };
+  db.posts.push({ id: uid(), user: 'lea', type: 'schedule', caption: "Mon emploi du temps de BUT S1 — dispo pour tout le monde 📅", payload: db.users.lea.schedule, t: Date.now() - 3600e3, likes: 4 });
+  db.posts.push({ id: uid(), user: 'noah', type: 'text', caption: "Rappel : rendu du TP de topographie vendredi !", t: Date.now() - 7200e3, likes: 2 });
+  db.polls.push({ id: uid(), group: 'lea', eventKey: 'Atelier labo', question: "Pour « Atelier labo » on a besoin des EPI ?", yes: ['lea', 'noah'], no: [], t: Date.now() - 5000e3 });
+  localStorage.setItem(MK, JSON.stringify(db)); return db;
+}
+const sv = db => localStorage.setItem(MK, JSON.stringify(db));
+const wait = v => new Promise(r => setTimeout(() => r(v), 120));
+
+const mock = {
+  async register(handle, emoji, pw) {
+    const db = mockDb();
+    if (db.users[handle] && db.users[handle].pw && pw && db.users[handle].pw !== pw) throw new Error('Ce pseudo est déjà pris');
+    if (!db.users[handle]) db.users[handle] = { handle, emoji, color: '#fff', share: false, followers: [], schedule: [], pw };
+    sv(db); return wait({ handle, token: 'demo' });
+  },
+  async ping() { return {}; },
+  async login(handle, pw) { const db = mockDb(), u = db.users[handle]; if (!u || !u.pw || u.pw !== pw) throw new Error('Pseudo ou mot de passe incorrect'); return wait({ handle, token: 'demo', emoji: u.emoji, avatar: u.avatar }); },
+  async syncGet(meta) { const d = mockDb().snap?.[get().profile.handle] || { t: 0, data: null }; return meta ? { t: d.t } : d; },
+  async syncPut(data) { const db = mockDb(), me = get().profile.handle; (db.snap ||= {})[me] = { t: Date.now(), data }; sv(db); return { t: db.snap[me].t }; },
+  async fileInit(f) { const db = mockDb(); (db.files ||= {})[f.id] = { name: f.name, size: f.size, mime: f.mime, n: Math.ceil(f.size / 524288) }; sv(db); return { n: Math.ceil(f.size / 524288) }; },
+  async fileChunk(id, i, d) { await putBlob(`mf:${id}:${i}`, d); return {}; },
+  async fileMeta(id) { const m = mockDb().files?.[id]; if (!m) throw new Error('Fichier expiré ou introuvable'); return m; },
+  async fileChunkGet(id, i) { return { d: await getBlob(`mf:${id}:${i}`) }; },
+  async send(conv, text, file) {
+    const db = mockDb(), me = get().profile.handle, m = { id: uid(), conv, from: me, t: Date.now(), text: text || '', file: file || null };
+    (db.msgs ||= []).push(m); if (file) (db.files ||= {})[file.id] ||= { name: file.name, size: file.size, mime: file.mime, n: Math.ceil(file.size / 524288) }; sv(db);
+    const other = conv.startsWith('dm:') ? conv.split(':').slice(1).find(x => x !== me) : null;
+    if (other && db.users[other] && ['lea', 'noah', 'ines'].includes(other)) setTimeout(() => { const d2 = mockDb(); d2.msgs.push({ id: uid(), conv, from: other, t: Date.now(), text: ['👍', 'Ok merci !', 'Haha oui', 'Je regarde ça ce soir 📚'][Math.floor(Math.random() * 4)], file: null }); sv(d2); }, 1400);
+    return { id: m.id, t: m.t };
+  },
+  async inbox(since, ch) { const me = get().profile.handle, c = new Set((ch || []).map(x => 'ch:' + x)); return (mockDb().msgs || []).filter(m => m.t >= since && (m.conv.startsWith('dm:') ? m.conv.split(':').slice(1).includes(me) : c.has(m.conv))); },
+  async signalSend() { return {}; }, async signalPoll() { return []; },
+  async feed() { const db = mockDb(); return wait(db.posts.filter(p => p.t > Date.now() - 48 * 3600e3).sort((a, b) => b.t - a.t).map(p => ({ ...p, author: pub(db.users[p.user]), liked: !!db.likes[p.id], likes: p.likes + (db.likes[p.id] ? 1 : 0) }))); },
+  async users() { const db = mockDb(); return wait(Object.values(db.users).map(pub)); },
+  async user(h) { const db = mockDb(); const u = db.users[h]; return wait({ ...pub(u), posts: db.posts.filter(p => p.user === h), canCopy: !!u.share && h !== get().profile.handle, followed: u.followers.includes(get().profile.handle) }); },
+  async follow(h) { const db = mockDb(), me = get().profile.handle, u = db.users[h]; const i = u.followers.indexOf(me); i < 0 ? u.followers.push(me) : u.followers.splice(i, 1); sv(db); return wait({ followed: i < 0 }); },
+  async like(id) { const db = mockDb(); db.likes[id] = !db.likes[id]; sv(db); return wait({ liked: db.likes[id] }); },
+  async post(p) { const db = mockDb(); const o = { id: uid(), user: get().profile.handle, likes: 0, t: Date.now(), ...p }; db.posts.push(o); if (p.type === 'schedule') db.users[o.user].schedule = p.payload; sv(db); return wait(o); },
+  async copySchedule(h) { const db = mockDb(); const u = db.users[h]; if (!u.share) throw new Error("Cette personne n'autorise pas la copie"); return wait(u.schedule); },
+  async setAvatar(av) { const db = mockDb(), me = get().profile.handle; if (db.users[me]) { db.users[me].avatar = av; sv(db); } return wait({}); },
+  async setShare(share, schedule) { const db = mockDb(), me = get().profile.handle; if (db.users[me]) { db.users[me].share = share; if (schedule) db.users[me].schedule = schedule; sv(db); } return wait({}); },
+  async polls(groups) { const db = mockDb(); return wait(db.polls.filter(p => groups.includes(p.group))); },
+  async createPoll(group, eventKey, question) { const db = mockDb(); const p = { id: uid(), group, eventKey, question, yes: [], no: [], t: Date.now() }; db.polls.push(p); sv(db); return wait(p); },
+  async vote(id, v) { const db = mockDb(), me = get().profile.handle, p = db.polls.find(x => x.id === id); p.yes = p.yes.filter(x => x !== me); p.no = p.no.filter(x => x !== me); (v ? p.yes : p.no).push(me); sv(db); return wait(p); },
+  async haircutAvg(sex) { const db = mockDb(); const a = db.stats[sex] || []; return wait({ days: a.length >= 3 ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : DEFAULT_AVG[sex], n: a.length }); },
+  async haircutLog(sex, days) { const db = mockDb(); (db.stats[sex] ||= []).push(days); sv(db); return wait({}); },
+};
+const seenOf = u => u.seen === 1 ? Date.now() : u.seen > 1 ? u.seen : u.seen < 0 ? Date.now() + u.seen : 0; // démo : lea toujours en ligne
+const pub = u => ({ seen: seenOf(u), handle: u.handle, emoji: u.emoji, avatar: u.avatar, color: u.color, share: u.share, followers: u.followers.length });
+
+const real = {
+  register: (handle, emoji, pw) => http('/register', 'POST', { handle, emoji, pw }),
+  login: (handle, pw) => http('/login', 'POST', { handle, pw }),
+  syncGet: meta => http('/sync' + (meta ? '?meta=1' : '')), syncPut: data => http('/sync', 'POST', { data }),
+  fileInit: f => http('/files/init', 'POST', f), fileChunk: (id, i, d) => http(`/files/${id}/${i}`, 'POST', { d }),
+  fileMeta: id => http('/files/' + id), fileChunkGet: (id, i) => http(`/files/${id}/${i}`),
+  send: (conv, text, file) => http('/messages', 'POST', { conv, text, file }),
+  inbox: (since, ch) => http(`/inbox?since=${since}&ch=${(ch || []).join(',')}`),
+  signalSend: (to, data) => http('/signal', 'POST', { to, data }), signalPoll: () => http('/signal'),
+  ping: () => http('/ping', 'POST'),
+  feed: () => http('/feed'), users: () => http('/users'), user: h => http('/users/' + encodeURIComponent(h)),
+  follow: h => http(`/users/${encodeURIComponent(h)}/follow`, 'POST'), like: id => http(`/posts/${id}/like`, 'POST'),
+  post: p => http('/posts', 'POST', p), copySchedule: h => http(`/users/${encodeURIComponent(h)}/schedule`),
+  setAvatar: avatar => http('/me/avatar', 'POST', { avatar }),
+  setShare: (share, schedule) => http('/me/share', 'POST', { share, schedule }),
+  polls: groups => http('/polls?groups=' + groups.map(encodeURIComponent).join(',')),
+  createPoll: (group, eventKey, question) => http('/polls', 'POST', { group, eventKey, question }),
+  vote: (id, v) => http(`/polls/${id}/vote`, 'POST', { v }),
+  haircutAvg: async sex => { try { return await http('/stats/haircut?sex=' + sex); } catch { return { days: DEFAULT_AVG[sex], n: 0 }; } },
+  haircutLog: (sex, days) => http('/stats/haircut', 'POST', { sex, days }),
+};
+
+export const apiUrl = () => get().settings.apiUrl || CONFIG.API_URL || '';
+export const online = () => !!apiUrl();
+// Proxy : appelle la bonne implémentation ; hors-ligne => erreur douce
+export const api = new Proxy({}, { get: (_, k) => (...a) => (online() ? real : mock)[k](...a) });
+export { DEFAULT_AVG };

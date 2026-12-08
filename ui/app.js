@@ -1,0 +1,1073 @@
+import * as S from './store.js';
+import { get, save, saveNow, uid, iso, parse, addDays, mondayOf, occursOn } from './store.js';
+import { api, online, DEFAULT_AVG } from './api.js';
+import { derivePw, uploadFile, downloadFile, ensureBlob, Sync, checkUpdate, CONFIG, CLOUD_MAX } from './cloud.js';
+import { makeP2P } from './p2p.js';
+import { Sound } from './sound.js';
+import { CubeStage } from './cube3d.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+const DAYS_L = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const fmtDate = s => { const d = parse(s); return `${DAYS_L[(d.getDay() + 6) % 7]} ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const I = {
+  sched: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>',
+  notes: '<svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M9 11h6M9 15h4"/></svg>',
+  social: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 5.5a3.2 3.2 0 0 1 0 6M18 14.8c2 .6 3.2 2.2 3.5 5"/></svg>',
+  sport: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5v8.5H4z"/><path d="M10 20v-5.5h4V20"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
+};
+const TABS = [['sched', 'Emploi du temps'], ['notes', 'Notes'], ['social', 'Social'], ['sport', 'Sport'], ['settings', 'Réglages']];
+const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], tab: 'sched', cat: 'pro', weekOff: 0, selDay: (new Date().getDay() + 6) % 7, nMode: 'note', sTab: 'feed', polls: [], quickDate: null, cutAvg: null };
+
+// ---------- utilitaires UI ----------
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+const modalEl = $('#modal'), sheet = $('#sheet');
+function openModal(html, mount, { dismiss = true } = {}) {
+  sheet.innerHTML = html; modalEl.classList.add('on'); modalEl.dataset.dismiss = dismiss ? '1' : '';
+  Sound.play('open'); if (mount) mount(sheet);
+}
+function closeModal() { if (modalEl.classList.contains('on')) { modalEl.classList.remove('on'); Sound.play('back'); } }
+modalEl.addEventListener('pointerdown', e => { if (e.target === modalEl && modalEl.dataset.dismiss) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closeEditor(); } });
+document.addEventListener('click', e => { if (e.target.closest('button,.pill,.ico,.card,.dchip,.story,.opt')) Sound.play('tap'); }, true);
+
+function notify(title, body) {
+  const T = window.__TAURI__;
+  if (get().settings.notifs) {
+    try { if (T?.notification) { T.notification.sendNotification({ title, body }); } else if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body }); } catch { /* ignore */ }
+  }
+  Sound.play('success'); toast(`🔔 ${title} — ${body}`);
+}
+
+// ---------- shell ----------
+const TINT = { sched: [0.75, 0.43, 0.82], notes: [0.96, 0.65, 0.31], social: [0.31, 0.73, 0.82], sport: [0.35, 0.8, 0.5], settings: [0.49, 0.57, 0.86], home: [0.92, 0.92, 1] };
+const ICONS = Object.fromEntries(Object.keys(I).map(k => [k, I[k].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ')]));
+const RAD = Math.PI / 180;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Animation d'ouverture : écrasement, petit saut, tour complet sur lui-même, puis zoom vers l'écran
+const eo = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+function launchFx(L) { // 0.34 s : on écrase la guimauve, elle rebondit un peu, puis s'efface
+  if (L <= 0) return { s: 1, dy: 0, spin: 0, a: 1, sq: [1, 1], glow: 0 };
+  const a1 = Math.min(1, L / 0.3), a2 = Math.min(1, Math.max(0, (L - 0.3) / 0.7)), k = a1 < 1 ? Math.sin(a1 * Math.PI * 0.5) : Math.cos(a2 * Math.PI * 2.5) * (1 - a2);
+  const sqz = 0.2 * (a1 < 1 ? Math.sin(a1 * Math.PI * 0.5) : Math.cos(a2 * Math.PI * 2.5) * (1 - a2)) ;
+  return { s: 1 + 0.08 * a2, dy: -0.12 * Math.sin(a2 * Math.PI) , spin: 0, a: 1 - Math.pow(a2, 2), sq: [1 + sqz, 1 - sqz * 1.2], glow: 0 };
+}
+// Régulateur de performance : baisse la résolution du rendu 3D si l'appareil peine (petits téléphones)
+const Perf = {
+  q: 1, ema: 16.7, n: 0, good: 0, half: false, stages: [],
+  sample(dt) {
+    this.ema = this.ema * 0.9 + Math.min(dt, 100) * 0.1; if (++this.n % 24) return;
+    if (this.ema > 26 && this.q > 0.55) { this.q = Math.max(0.55, this.q - 0.15); this.apply(); this.good = 0; }
+    else if (this.ema > 40 && this.q <= 0.55) this.half = true;
+    else if (this.ema < 18.5) { if (++this.good > 12 && this.q < 1) { this.q = Math.min(1, this.q + 0.1); this.apply(); this.good = 0; } } else this.good = 0;
+  },
+  apply() { this.stages.forEach(s => s.q = this.q); },
+};
+function renderRail() { Ring.update(); }
+// ---------- barre ronde façon menu 3DS : vrais cubes 3D transparents arrondis, 3 visibles (1 au milieu) ----------
+const Ring = (() => {
+  const root = $('#rail'), N = TABS.length, STEP = 360 / N, PAD = 60;
+  root.innerHTML = '<canvas id="rcv"></canvas><div id="rlabel"></div><span class="rdot"></span>';
+  const cv = $('#rcv', root), lab = $('#rlabel', root), rdot = $('.rdot', root);
+  const stage = new CubeStage(cv, ICONS, () => draw()); Perf.stages.push(stage);
+  const st = TABS.map(([k]) => ({ k, press: 0, pt: 0, launch: 0, lt: 0, went: false }));
+  let angle = 0, v = 0, target = 0, spring = false, W = 0, H = 0, Rx = 110, last = 0, labelIdx = -1, tickAt = 0, running = false, pos = [];
+  const snap = a => Math.round(a / STEP) * STEP;
+  function draw() {
+    if (!stage.ok || !W) return;
+    const sq = Math.min(0.22, Math.abs(v) * 0.00024), items = [];
+    TABS.forEach(([k], i) => {
+      const th = (i * STEP + angle) * RAD, sn = Math.sin(th), cs = Math.cos(th), d = (cs + 1) / 2, back = Math.max(0, -cs), s = st[i];
+      const fx = launchFx(s.launch), base = 66 * (0.46 + 0.62 * d) * (1 + 0.28 * s.press), size = base * fx.s;
+      const x = W / 2 + Rx * sn * (1 + 0.5 * back), y = PAD + H * 0.43 - 9 * (1 - d) + fx.dy * base;
+      pos[i] = { x, y: y - fx.dy * base, size: base, d };
+      items.push({ i, d, icon: k, tint: TINT[k], x, y, size, lift: -fx.dy, rx: 11 * RAD, ry: -sn * 32 * RAD + fx.spin, alpha: (0.3 + 0.7 * Math.pow(d, 0.9)) * fx.a, glow: (ui.tab === k ? 1 : 0) + s.press * 0.6 + fx.glow, sq: [(1 + sq) * fx.sq[0], (1 - sq * 0.7) * fx.sq[1]] });
+    });
+    items.sort((a, b) => a.d - b.d); stage.draw(items);
+    let bi = 0; pos.forEach((p, i) => { if (p.d > pos[bi].d) bi = i; });
+    if (bi !== labelIdx) { labelIdx = bi; lab.textContent = TABS[bi][1]; }
+    const sp2 = pos[TABS.findIndex(t => t[0] === 'social')];
+    if (sp2) { rdot.style.left = sp2.x + sp2.size * 0.28 + 'px'; rdot.style.top = sp2.y - PAD - sp2.size * 0.42 + 'px'; rdot.classList.toggle('show', socialBadge() && sp2.d > 0.25); }
+  }
+  function frame(t) {
+    const dt = Math.min(0.032, (t - last) / 1000 || 0.016); last = t; let busy = false;
+    if (spring) { const acc = (target - angle) * 190 - v * 17; v += acc * dt; angle += v * dt; if (Math.abs(v) < 1 && Math.abs(target - angle) < 0.05) { angle = target; v = 0; spring = false; } else busy = true; }
+    st.forEach((s, i) => {
+      s.press += (s.pt - s.press) * Math.min(1, dt * 18); if (Math.abs(s.pt - s.press) > 0.004) busy = true; else s.press = s.pt;
+      if (s.lt) { s.launch = Math.min(1, s.launch + dt / 0.34); busy = true; if (s.launch >= 0.5 && !s.went) { s.went = true; const r = root.getBoundingClientRect(); go(s.k, { x: r.left + pos[i].x, y: r.top - PAD + pos[i].y }); s.launch = 1; } if (s.launch >= 1) { s.lt = 0; s.launch = 0; s.went = false; s.pt = 0; s.press = 0; } }
+    });
+    draw(); if (busy) requestAnimationFrame(frame); else running = false;
+  }
+  function kick() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
+  function measure() { W = root.clientWidth; H = root.clientHeight; Rx = Math.min(W * 0.34, 175); draw(); }
+  new ResizeObserver(measure).observe(root); measure();
+  const step = n => { target = snap(target) + n * STEP; spring = true; Sound.play('swoosh'); kick(); };
+  const centerIdx = () => { let bi = 0; pos.forEach((p, i) => { if (p.d > pos[bi].d) bi = i; }); return bi; };
+  const hitCenter = e => { const r = root.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top + PAD, i = centerIdx(), p = pos[i]; return p && p.d > 0.9 && Math.hypot(px - p.x, py - p.y) < p.size * 0.66 ? i : -1; };
+  let down = null;
+  root.addEventListener('pointerdown', e => {
+    root.setPointerCapture(e.pointerId); const hi = hitCenter(e);
+    down = { lx: e.clientX, lt: e.timeStamp, sx: e.clientX, moved: false, vel: 0, hi };
+    if (hi >= 0) { st[hi].pt = 1; kick(); }
+    spring = false;
+  });
+  root.addEventListener('pointermove', e => {
+    if (!down) return; const dx = e.clientX - down.lx, dtm = Math.max(1, e.timeStamp - down.lt);
+    if (!down.moved && Math.abs(e.clientX - down.sx) > 9) { down.moved = true; if (down.hi >= 0) { st[down.hi].pt = 0; } }
+    if (!down.moved) return;
+    const K = STEP / (Rx * 0.95); angle += dx * K; target = angle;
+    down.vel = down.vel * 0.7 + (dx * K / dtm * 1000) * 0.3; down.lx = e.clientX; down.lt = e.timeStamp;
+    v = 0; draw();
+    const idx = Math.round(angle / STEP); if (idx !== tickAt) { tickAt = idx; Sound.play('tap'); navigator.vibrate?.(4); }
+  });
+  const end = e => {
+    if (!down) return; const d = down; down = null; if (d.hi >= 0 && !st[d.hi].lt) st[d.hi].pt = 0;
+    if (!d.moved) {
+      if (e.type === 'pointercancel') return kick();
+      if (d.hi >= 0) return launch(d.hi);
+      return step(e.clientX > root.getBoundingClientRect().left + W / 2 ? -1 : 1); // bord droit : tourne d'une icône
+    }
+    v = Math.max(-900, Math.min(900, d.vel)); target = snap(angle + v * 0.13); spring = true; Sound.play('pop'); navigator.vibrate?.(8); kick();
+  };
+  root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
+  let wt = 0;
+  root.addEventListener('wheel', e => { e.preventDefault(); if (e.timeStamp - wt < 160) return; wt = e.timeStamp; step((e.deltaX || e.deltaY) > 0 ? -1 : 1); }, { passive: false });
+  document.addEventListener('keydown', e => {
+    if (!root.offsetParent || modalEl.classList.contains('on') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+  });
+  function launch(i) { Sound.play('open'); st[i].lt = 1; st[i].pt = 1; kick(); }
+  function showTab(k) {
+    const i = TABS.findIndex(t => t[0] === k); if (i < 0) return; const cur = snap(target);
+    const c = [-360, 0, 360].map(b => b - i * STEP).sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur))[0];
+    if (Math.abs(c - cur) > 0.1) { target = c; spring = true; kick(); }
+  }
+  function update() { if (ui.tab !== 'home') showTab(ui.tab); draw(); }
+  return { update, step, draw };
+})();
+const isLand = () => matchMedia('(orientation:landscape)').matches;
+function go(tab, origin) {
+  if (tab === 'home' && !isLand()) tab = 'sched';
+  if (tab !== ui.tab) Sound.play('swoosh');
+  ui.tab = tab; document.body.dataset.tab = tab === 'home' ? ui.homeFocus : tab;
+  $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + tab));
+  const pg = $('#p-' + tab); pg.classList.remove('fromcube');
+  if (origin) { const r = pg.getBoundingClientRect(); pg.style.setProperty('--ox', origin.x - r.left + 'px'); pg.style.setProperty('--oy', origin.y - r.top + 'px'); void pg.offsetWidth; pg.classList.add('fromcube'); pg.addEventListener('animationend', () => pg.classList.remove('fromcube'), { once: true }); }
+  renderRail(); updateHB(); render();
+}
+function render() { ({ sport: renderSport, home: renderHome, sched: renderSched, notes: renderNotes, social: renderSocial, settings: renderSettings })[ui.tab](); }
+const clock = () => { const d = new Date(); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const topbar = (title, pills) => `<div class="top"><div class="hbspace"></div><h1>${title}</h1><div class="grow"></div>${pills || ''}<div class="status"><button class="sbtn" data-search aria-label="Rechercher">🔍</button><span class="chip">${online() ? '☁️ en ligne' : '🧪 démo locale'}</span><span data-clock>${clock()}</span></div></div>`;
+setInterval(() => $$('[data-clock]').forEach(c => c.textContent = clock()), 20000);
+const pills = (items, cur, attr) => `<div class="pills">${items.map(([k, l]) => `<button class="pill ${cur === k ? 'on' : ''}" data-${attr}="${k}">${l}</button>`).join('')}</div>`;
+
+
+// ---------- images ----------
+function fileToDataUrl(file, max = 1080, q = 0.74, square = false, cap = 330000) {
+  return new Promise((res, rej) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      let w = img.width, h = img.height, sx = 0, sy = 0, sw = w, sh = h;
+      if (square) { const m = Math.min(w, h); sx = (w - m) / 2; sy = (h - m) / 2; sw = sh = m; w = h = Math.min(max, m); }
+      else { const k = Math.min(1, max / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k); }
+      const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+      let out = c.toDataURL('image/jpeg', q), qq = q;
+      while (out.length > cap && qq > 0.3) { qq -= 0.1; out = c.toDataURL('image/jpeg', qq); }
+      URL.revokeObjectURL(u); out.length > cap ? rej(new Error('Image trop lourde')) : res(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('Image illisible')); };
+    img.src = u;
+  });
+}
+function pickImages(multiple) { return new Promise(r => { const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple }); i.onchange = () => r([...i.files]); i.click(); }); }
+
+// ---------- accueil façon menu Switch (paysage / PC) ----------
+const TILE_COL_UNUSED = { sched: ['#b45fc4', '#e8909c'], notes: ['#f2a14a', '#f7c25f'], social: ['#4ab6d0', '#7fd6c8'], settings: ['#7d8fd8', '#a7b2e8'] };
+function homeInfo(k) {
+  const s = get(), today = new Date();
+  if (k === 'sched') {
+    const evs = [...s.events, ...(virtualEvents ? virtualEvents() : [])].filter(e => occursOn(e, today)).sort((a, b) => (a.start || '').localeCompare(b.start || '')).slice(0, 4);
+    return `<div class="grow"><h2>📅 Emploi du temps</h2><div class="sub">Aujourd'hui</div><ul>${evs.map(e => `<li>• <b>${esc(e.start || '')}</b> ${esc(e.title)}</li>`).join('') || '<li>Rien de prévu 🎉</li>'}</ul></div>`;
+  }
+  if (k === 'notes') { const l = s.notes.slice(-3).reverse(); return `<div class="grow"><h2>📝 Notes</h2><div class="sub">${s.notes.length} note${s.notes.length > 1 ? 's' : ''} · ${s.docs.length} document${s.docs.length > 1 ? 's' : ''}</div><ul>${l.map(n => `<li>• ${esc(n.title || (n.body || '').slice(0, 40) || 'Sans titre')}</li>`).join('') || '<li>Aucune note pour l\'instant</li>'}</ul></div>`; }
+  if (k === 'social') { const n = ui.polls.filter(p => !p.yes.includes(s.profile.handle) && !p.no.includes(s.profile.handle)).length; return `<div class="grow"><h2>👥 Social</h2><div class="sub">${n ? `🗳 ${n} vote${n > 1 ? 's' : ''} en attente` : 'Aucun vote en attente'}</div><ul><li>Fil, votes, publier, profil</li></ul></div>`; }
+  if (k === 'sport') { const b = s.sport.body, t = waterTarget(), w = s.sport.water[iso(today)] || 0; return `<div class="grow"><h2>🏋️ Sport</h2><div class="sub">${b.h && b.w ? `IMC ${bmiInfo(b).bmi.toFixed(1)}` : 'Configure ta taille et ton poids'}</div><ul><li>💧 ${(w / 1000).toFixed(2)} L / ${(t / 1000).toFixed(2)} L</li></ul></div>`; }
+  return `<div class="grow"><h2>⚙️ Réglages</h2><div class="sub">@${esc(s.profile.handle || '…')}</div><ul><li>Partage : ${s.settings.shareProf ? 'autorisé' : 'privé'}</li></ul></div>`;
+}
+$('#p-home').innerHTML = `<div id="home-ui"><div id="h-top"></div><div class="tiles" id="tiles"><canvas id="hcv"></canvas><div class="trow" id="trow"></div></div><div class="glass info" id="home-info"></div><div class="hint"><span data-k="A">Ouvrir</span><span data-k="◀▶">Choisir (flèches ou souris)</span></div></div>`;
+const HF = Object.fromEntries(TABS.map(([k]) => [k, { f: 0, p: 0, pt: 0, l: 0, lt: 0, went: false }]));
+const homeStage = new CubeStage($('#hcv'), ICONS, () => drawHome(performance.now() / 1000)); Perf.stages.push(homeStage);
+let hRun = false, hLast = 0, hSkip = false, hPos = [];
+function homeLayout() { // positions mises en cache (pas de lecture de mise en page à chaque image)
+  const cv = $('#hcv'), cr = cv.getBoundingClientRect(); hPos = $$('.tile', $('#trow')).map(t => { const r = $('.tw', t).getBoundingClientRect(); return { k: t.dataset.tile, x: r.left - cr.left + r.width / 2, y: r.top - cr.top + r.height / 2, size: r.width, ox: r.left + r.width / 2, oy: r.top + r.height / 2 }; });
+}
+function drawHome(T) {
+  if (!homeStage.ok || !hPos.length) return; const items = [];
+  hPos.forEach((p, i) => {
+    const h = HF[p.k], fx = launchFx(h.l), idle = REDUCED ? 0 : 1;
+    // rotation douce permanente : le cube sélectionné tourne lentement, les autres se balancent à peine
+    const sway = idle * (h.f * 38 * Math.sin(T * 0.9) + (1 - h.f) * 11 * Math.sin(T * 0.6 + i * 1.3)), bob = idle * 3 * Math.sin(T * 1.1 + i * 1.7) * (0.4 + 0.6 * h.f);
+    const base = p.size * 0.94 * (1 + 0.14 * h.f + 0.3 * h.p);
+    items.push({ icon: p.k, tint: TINT[p.k], x: p.x, y: p.y - 7 * h.f + bob + fx.dy * base, size: base * fx.s, lift: -fx.dy - 0.02 * h.f, rx: (11 - 3 * h.f) * RAD + idle * 0.03 * Math.sin(T * 0.7 + i), ry: (-20 + 12 * h.f) * RAD + sway * RAD + fx.spin, alpha: fx.a, glow: h.f * 0.9 + h.p * 0.6 + fx.glow, sq: fx.sq });
+  });
+  homeStage.draw(items);
+}
+function hFrame(t) {
+  if (ui.tab !== 'home' || document.hidden) { hRun = false; return; }
+  const dt = Math.min(0.032, (t - hLast) / 1000 || 0.016); Perf.sample((t - hLast) || 16); hLast = t;
+  if (Perf.half && (hSkip = !hSkip)) { requestAnimationFrame(hFrame); return; }
+  for (const [k, h] of Object.entries(HF)) {
+    const ft = ui.homeFocus === k ? 1 : 0; h.f += (ft - h.f) * Math.min(1, dt * 10); if (Math.abs(ft - h.f) < 0.004) h.f = ft;
+    h.p += (h.pt - h.p) * Math.min(1, dt * 18); if (Math.abs(h.pt - h.p) < 0.004) h.p = h.pt;
+    if (h.lt) { h.l = Math.min(1, h.l + dt / 0.34); if (h.l >= 0.5 && !h.went) { h.went = true; const p = hPos.find(q => q.k === k); go(k, { x: p.ox, y: p.oy }); h.l = 1; } if (h.l >= 1) { h.lt = 0; h.l = 0; h.went = false; h.pt = 0; h.p = 0; } }
+  }
+  drawHome(t / 1000); requestAnimationFrame(hFrame);
+}
+const hKick = () => { if (!hRun && ui.tab === 'home' && !document.hidden) { hRun = true; hLast = performance.now(); requestAnimationFrame(hFrame); } };
+document.addEventListener('visibilitychange', hKick);
+new ResizeObserver(() => { homeLayout(); drawHome(performance.now() / 1000); }).observe($('#tiles'));
+function renderHome() {
+  const dot = socialBadge();
+  document.body.dataset.tab = ui.homeFocus;
+  $('#h-top').innerHTML = `<div class="top"><div class="grow"></div><div class="status"><span class="chip">${online() ? '☁️ en ligne' : '🧪 démo locale'}</span><span data-clock>${clock()}</span></div></div>`;
+  $('#trow').innerHTML = TABS.map(([k, l]) => `<button class="tile ${ui.homeFocus === k ? 'focus' : ''}" data-tile="${k}" aria-label="${l}"><div class="tw"></div>${k === 'social' && dot ? '<span class="dot show"></span>' : ''}<span class="lbl">${l}</span></button>`).join('');
+  $('#home-info').innerHTML = homeInfo(ui.homeFocus);
+  requestAnimationFrame(() => { homeLayout(); drawHome(performance.now() / 1000); hKick(); });
+}
+function focusTile(k) {
+  if (ui.homeFocus === k) return; ui.homeFocus = k; Sound.play('tap'); hKick();
+  document.body.dataset.tab = k; $$('.tile').forEach(t => t.classList.toggle('focus', t.dataset.tile === k)); const i = $('#home-info'); if (i) { i.innerHTML = homeInfo(k); i.style.animation = 'none'; void i.offsetWidth; i.style.animation = ''; }
+}
+function launchTile(t) { const h = HF[t.dataset.tile]; if (h.lt) return; Sound.play('open'); ui.homeFocus = t.dataset.tile; h.lt = 1; h.pt = 1; hKick(); }
+const homeEl = $('#p-home');
+homeEl.addEventListener('click', e => { const t = e.target.closest('[data-tile]'); if (t) launchTile(t); });
+homeEl.addEventListener('pointerover', e => { const t = e.target.closest('[data-tile]'); if (t && e.pointerType === 'mouse') focusTile(t.dataset.tile); });
+homeEl.addEventListener('pointerdown', e => { const t = e.target.closest('[data-tile]'); if (t) { HF[t.dataset.tile].pt = 1; hKick(); } });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => homeEl.addEventListener(ev, () => { for (const h of Object.values(HF)) if (!h.lt) h.pt = 0; }));
+document.addEventListener('keydown', e => {
+  if (ui.tab !== 'home' || modalEl.classList.contains('on')) return; const ks = TABS.map(t => t[0]), i = ks.indexOf(ui.homeFocus), n = ks.length;
+  if (e.key === 'ArrowRight') focusTile(ks[(i + 1) % n]); else if (e.key === 'ArrowLeft') focusTile(ks[(i + n - 1) % n]); else if (e.key === 'Enter') { const t = $(`[data-tile=${ui.homeFocus}]`); if (t) launchTile(t); }
+});
+// ---------- bouton Accueil : petit cube 3D (paysage / PC) ----------
+const hbtn = $('#hbtn'), HB = { f: 0, ft: 0, p: 0, pt: 0 };
+const hbStage = new CubeStage($('canvas', hbtn), ICONS, () => drawHB()); Perf.stages.push(hbStage);
+let hbRun = false, hbLast = 0;
+function drawHB() { if (hbtn.hidden || !hbStage.ok) return; hbStage.draw([{ icon: 'home', tint: TINT.home, x: 34, y: 36, size: 40 * (1 + 0.14 * HB.f + 0.45 * HB.p), rx: 11 * RAD, ry: (-20 + 12 * HB.f) * RAD, alpha: 1, glow: HB.f * 0.6 + HB.p * 0.5 }]); }
+function hbFrame(t) { const dt = Math.min(0.032, (t - hbLast) / 1000 || 0.016); hbLast = t; HB.f += (HB.ft - HB.f) * Math.min(1, dt * 12); HB.p += (HB.pt - HB.p) * Math.min(1, dt * 18); drawHB(); if (Math.abs(HB.ft - HB.f) > 0.004 || Math.abs(HB.pt - HB.p) > 0.004) requestAnimationFrame(hbFrame); else hbRun = false; }
+const hbKick = () => { if (!hbRun) { hbRun = true; hbLast = performance.now(); requestAnimationFrame(hbFrame); } };
+hbtn.addEventListener('pointerenter', () => { HB.ft = 1; hbKick(); }); hbtn.addEventListener('pointerleave', () => { HB.ft = 0; HB.pt = 0; hbKick(); });
+hbtn.addEventListener('pointerdown', () => { HB.pt = 1; hbKick(); }); hbtn.addEventListener('pointerup', () => { HB.pt = 0; hbKick(); });
+hbtn.addEventListener('click', () => { Sound.play('open'); go('home'); });
+function updateHB() { hbtn.hidden = !(isLand() && ui.tab !== 'home' && !document.body.classList.contains('setup')); if (!hbtn.hidden) { HB.ft = HB.pt = 0; HB.f = HB.p = 0; requestAnimationFrame(drawHB); } }
+matchMedia('(orientation:landscape)').addEventListener?.('change', () => { if (!isLand() && ui.tab === 'home') go('sched'); updateHB(); Ring.update(); });
+
+// ---------- coiffeur ----------
+const sexKey = () => (get().profile.sex === 'fille' ? 'girl' : 'boy');
+async function cutInfo() {
+  const p = get().profile; if (!p.lastCut) return null;
+  if (!ui.cutAvg) { const r = await api.haircutAvg(sexKey()).catch(() => ({ days: DEFAULT_AVG[sexKey()], n: 0 })); ui.cutAvg = r; }
+  return { remind: iso(addDays(parse(p.lastCut), ui.cutAvg.days)), planned: p.nextCut, avg: ui.cutAvg.days, n: ui.cutAvg.n };
+}
+async function cutDone() {
+  const p = get().profile, today = iso(new Date());
+  if (p.lastCut) { const d = Math.round((parse(today) - parse(p.lastCut)) / 864e5); if (d > 7 && d < 400) api.haircutLog(sexKey(), d).catch(() => {}); }
+  p.lastCut = today; p.nextCut = null; ui.cutAvg = null; saveNow(); Sound.play('success');
+  await cutInfo(); toast('✂️ Noté ! Je te rappellerai à la bonne période.'); closeModal(); render();
+}
+
+// ---------- emploi du temps ----------
+function virtualEvents() {
+  const p = get().profile, out = [];
+  if (p.lastCut && ui.cutInfo) {
+    if (ui.cutInfo.planned) out.push({ id: 'cut-plan', cat: 'perso', title: '✂️ Coiffeur (prévu)', date: ui.cutInfo.planned, repeat: 'none', virtual: true });
+    out.push({ id: 'cut-rem', cat: 'perso', title: '✂️ Rappel coiffeur', date: ui.cutInfo.remind, repeat: 'none', virtual: true, note: `Délai moyen : ${ui.cutInfo.avg} j` });
+  }
+  return out;
+}
+function pollFor(ev) { const g = ev.source || get().profile.handle; return ui.polls.find(p => p.group === g && p.eventKey === ev.title); }
+const kindCls = ev => ev.virtual ? '' : ev.kind === 'eval' ? 'k-eval' : ev.kind === 'event' ? 'k-event' : ev.links?.length ? 'k-linked' : '';
+function evHTML(ev, date) {
+  const p = pollFor(ev), tot = p ? p.yes.length + p.no.length : 0;
+  return `<div class="ev ${ev.virtual ? 'cut' : ''} ${kindCls(ev)} ${ui.selMode && ui.sel.has(ev.id) ? 'picked' : ''} ${ui.selMode && !ev.virtual ? 'pickable' : ''}" data-ev="${ev.id}" data-date="${iso(date)}"><b>${esc(ev.title)}</b><small>${ev.start ? `${ev.start}${ev.end ? ' – ' + ev.end : ''}` : ''}${ev.note ? ' ' + esc(ev.note) : ''}</small>${ev.kind === 'eval' ? '<div class="chip" style="margin-top:4px">📝 Évaluation</div>' : ev.kind === 'event' ? '<div class="chip" style="margin-top:4px">⭐ Événement</div>' : ''}${ev.links?.length ? `<div class="chip" style="margin-top:4px">📎 ${ev.links.length}</div>` : ''}${ev.need ? `<div class="chip" style="margin-top:4px">🎒 ${esc(ev.need)}</div>` : ''}${p ? `<div class="vote"><span class="chip">🗳 ${p.yes.length}✓ ${p.no.length}✗${tot ? ` · ${p.yes.length >= p.no.length ? 'Oui' : 'Non'}` : ''}</span></div>` : ''}</div>`;
+}
+async function renderSched() {
+  const P = $('#p-sched'), s = get();
+  ui.cutInfo = await cutInfo();
+  const mon = addDays(mondayOf(new Date()), ui.weekOff * 7), days = [...Array(7)].map((_, i) => addDays(mon, i)), today = iso(new Date());
+  const cats = [['pro', '🎓 Professionnel'], ['perso', '🏠 Personnel'], ['quick', '⚡ Rapide']];
+  let body;
+  if (ui.cat === 'quick') {
+    const notes = s.notes.filter(n => n.quick).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    body = `<div class="scroll">${notes.length ? '<div class="cards">' + notes.map(noteCard).join('') + '</div>' : `<div class="empty"><big>⚡</big>Aucune note rapide.<br>Écris une note avec une date dans <b>Notes → Note</b> et choisis de la reporter ici.</div>`}</div>`;
+  } else {
+    const evs = [...s.events.filter(e => e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' ? virtualEvents() : [])];
+    body = `<div class="daystrip">${days.map((d, i) => `<button class="dchip ${ui.selDay === i ? 'on' : ''} ${iso(d) === today ? 'today' : ''}" data-day="${i}">${DAYS[i]}<small>${d.getDate()}</small></button>`).join('')}</div>
+    <div class="week">${days.map((d, i) => {
+      const list = evs.filter(e => occursOn(e, d)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+      return `<div class="daycol ${iso(d) === today ? 'today' : ''} ${ui.selDay === i ? 'sel' : ''}"><h3>${DAYS[i]} ${d.getDate()}</h3><div class="list">${list.map(e => evHTML(e, d)).join('') || '<div class="sub" style="text-align:center;padding:10px">—</div>'}</div></div>`;
+    }).join('')}</div>`;
+  }
+  const label = ui.weekOff === 0 ? 'Cette semaine' : `${mon.getDate()} ${MONTHS[mon.getMonth()]}`;
+  P.innerHTML = topbar('Emploi du temps', pills(cats, ui.cat, 'cat')) + `<div class="row"><button class="btn ghost sm" data-wk="-1">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}${ui.cat !== 'quick' ? `<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} sélectionné${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : `<button class="btn ghost sm" data-import title="Importer un calendrier (.ics)">📥<span class="hs"> Importer</span></button><button class="btn ghost sm trash" data-trash title="1 clic : choisir · 2 clics : tout supprimer">🗑</button>`}` : ''}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}${ui.cat !== 'quick' ? '<button class="fab" data-add aria-label="Ajouter">+</button>' : ''}</div>`;
+}
+$('#p-sched').addEventListener('click', e => {
+  const t = e.target;
+  const cat = t.closest('[data-cat]'); if (cat) { ui.cat = cat.dataset.cat; ui.selMode = false; ui.sel.clear(); return renderSched(); }
+  const d = t.closest('[data-day]'); if (d) { ui.selDay = +d.dataset.day; return renderSched(); }
+  const w = t.closest('[data-wk]'); if (w) { ui.weekOff = w.dataset.wk === '0' ? 0 : ui.weekOff + +w.dataset.wk; Sound.play('swoosh'); return renderSched(); }
+  if (t.closest('[data-add]')) return eventForm();
+  if (t.closest('[data-import]')) return importICS();
+  if (t.closest('[data-trash]')) return trashClick();
+  if (t.closest('[data-selcancel]')) { ui.selMode = false; ui.sel.clear(); return renderSched(); }
+  if (t.closest('[data-delsel]')) return confirmDelete(`Supprimer ${ui.sel.size} élément${ui.sel.size > 1 ? 's' : ''} sélectionné${ui.sel.size > 1 ? 's' : ''} ?`, 'Supprimer', () => { const s = get(); s.events = s.events.filter(e => !ui.sel.has(e.id)); ui.selMode = false; ui.sel.clear(); save(); renderSched(); toast('🗑 Supprimé'); });
+  const ev = t.closest('[data-ev]'); if (ev && ui.selMode) { if (ev.classList.contains('cut')) return; const id = ev.dataset.ev; ui.sel.has(id) ? ui.sel.delete(id) : ui.sel.add(id); Sound.play('pop'); return renderSched(); }
+  if (ev) return eventSheet(ev.dataset.ev, ev.dataset.date);
+  
+  const n = t.closest('[data-note]'); if (n) return openNote(n.dataset.note);
+});
+// 1 clic sur la corbeille = mode sélection ; 2 clics rapides = tout supprimer (avec confirmation)
+let trashT = 0;
+function trashClick() {
+  if (trashT) { clearTimeout(trashT); trashT = 0; const cat = ui.cat === 'quick' ? 'perso' : ui.cat, n = get().events.filter(e => e.cat === cat).length;
+    return n ? confirmDelete(`Supprimer tout l'emploi du temps ${cat === 'pro' ? 'professionnel' : 'personnel'} (${n} élément${n > 1 ? 's' : ''}) ? Cette action est définitive.`, 'Tout supprimer', () => { const s = get(); s.events = s.events.filter(e => e.cat !== cat); ui.selMode = false; ui.sel.clear(); save(); renderSched(); toast('🗑 Emploi du temps vidé'); }) : toast('Rien à supprimer'); }
+  trashT = setTimeout(() => { trashT = 0; ui.selMode = true; ui.sel.clear(); Sound.play('pop'); renderSched(); toast('Touche les éléments à supprimer'); }, 280);
+}
+function confirmDelete(msg, label, fn) {
+  openModal(`<h2>Êtes-vous sûr ?</h2><p style="margin:10px 0 18px">${esc(msg)}</p><div class="row"><button class="btn danger" id="cd-ok">${esc(label)}</button><button class="btn ghost" id="cd-no">Annuler</button></div>`, sh => { $('#cd-no', sh).onclick = closeModal; $('#cd-ok', sh).onclick = () => { closeModal(); fn(); }; });
+}
+// ---- Import d'un calendrier .ics (Google Agenda, Samsung Calendar, Outlook, ENT universitaires…) ----
+function parseICS(txt) {
+  const lines = txt.replace(/\r/g, '').replace(/\n[ \t]/g, '').split('\n'), out = []; let cur = null;
+  const dt = (v, p) => { // → {date:'YYYY-MM-DD', time:'HH:MM'|''}
+    const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/); if (!m) return null;
+    if (m[7]) { const d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])); return { date: iso(d), time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }; }
+    return { date: `${m[1]}-${m[2]}-${m[3]}`, time: m[4] ? `${m[4]}:${m[5]}` : '' };
+  };
+  const unesc = s => s.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+  for (const l of lines) {
+    if (l === 'BEGIN:VEVENT') cur = {}; else if (l === 'END:VEVENT') { if (cur?.s && cur.title) out.push(cur); cur = null; }
+    else if (cur) { const i = l.indexOf(':'); if (i < 0) continue; const [name, ...pr] = l.slice(0, i).split(';'), v = l.slice(i + 1);
+      if (name === 'SUMMARY') cur.title = unesc(v); else if (name === 'LOCATION') cur.note = unesc(v); else if (name === 'DTSTART') cur.s = dt(v, pr); else if (name === 'DTEND') cur.e = dt(v, pr);
+      else if (name === 'RRULE') { const f = (v.match(/FREQ=(\w+)/) || [])[1]; cur.repeat = { WEEKLY: 'weekly', MONTHLY: 'monthly', YEARLY: 'yearly' }[f] || 'none'; } }
+  }
+  return out.slice(0, 1500).map(e => ({ id: uid(), title: e.title.slice(0, 80), date: e.s.date, start: e.s.time, end: e.e && e.e.date === e.s.date ? e.e.time : '', repeat: e.repeat || 'none', need: '', note: (e.note || '').slice(0, 60) }));
+}
+function importICS() {
+  const i = Object.assign(document.createElement('input'), { type: 'file', accept: '.ics,text/calendar' });
+  i.onchange = async () => { const f = i.files[0]; if (!f) return; try {
+    const list = parseICS(await f.text()); if (!list.length) return toast("Aucun événement trouvé dans ce fichier");
+    const cat = ui.cat === 'quick' ? 'perso' : ui.cat, s = get(); list.forEach(e => s.events.push({ ...e, cat })); save(); Sound.play('success'); renderSched(); toast(`📥 ${list.length} événement${list.length > 1 ? 's' : ''} importé${list.length > 1 ? 's' : ''}`);
+  } catch { toast('Fichier illisible'); } };
+  i.click();
+}
+function linkables() { const s = get(); return [...s.notes.filter(n => !n.quick && n.mode !== 'note').map(n => ({ k: 'note', id: n.id, icon: '📝', title: n.title || (n.body || '').slice(0, 24) || 'Note' })), ...s.docs.map(d => ({ k: 'doc', id: d.id, icon: docIcon(d), title: d.name }))]; }
+function eventForm(ev, cat = ui.cat) {
+  const e = ev || { title: '', date: iso(addDays(mondayOf(new Date()), ui.selDay)), start: '08:00', end: '09:00', repeat: cat === 'pro' ? 'weekly' : cat === 'sport' ? 'weekly' : 'none', need: '' };
+  openModal(`<h2>${ev ? 'Modifier' : cat === 'sport' ? 'Nouvelle séance' : 'Nouvel événement'} · ${{ pro: 'Pro', perso: 'Perso', sport: 'Sport' }[cat]}</h2><br>
+  <div class="field"><label>Titre</label><input id="f-t" value="${esc(e.title)}" placeholder="${cat === 'pro' ? 'Maths, TP, réunion…' : cat === 'sport' ? 'Musculation, course, natation…' : 'Courses, coiffeur…'}"></div>
+  <div class="field"><label>Date (1ère occurrence)</label><input id="f-d" type="date" value="${e.date}"></div>
+  <div class="row"><div class="field" style="flex:1"><label>Début</label><input id="f-s" type="time" value="${e.start || ''}"></div><div class="field" style="flex:1"><label>Fin</label><input id="f-e" type="time" value="${e.end || ''}"></div></div>
+  <div class="field"><label>Répétition</label><select id="f-r">${[['weekly', 'Toutes les semaines'], ['monthly', 'Tous les mois'], ['yearly', 'Tous les ans'], ['none', 'Une seule fois']].map(([k, l]) => `<option value="${k}" ${e.repeat === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <div class="field"><label>À prévoir (optionnel)</label><input id="f-n" value="${esc(e.need || '')}" placeholder="EPI, calculatrice, tenue de sport…"></div>
+  ${cat === 'sport' ? '' : `<div class="field"><label>Type</label><select id="f-k">${[['class', '📘 Cours / activité'], ['eval', '📝 Évaluation (rouge)'], ['event', '⭐ Événement (doré)']].map(([k, l]) => `<option value="${k}" ${(e.kind || 'class') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <div class="field"><label>Rattacher des notes / documents (bleu)</label><div class="linkpick" id="f-l">${linkables().map(x => `<button type="button" class="lchip ${(e.links || []).some(l => l.id === x.id) ? 'on' : ''}" data-lk="${x.k}:${x.id}">${x.icon} ${esc(x.title)}</button>`).join('') || '<span class="sub">Aucune note ni document pour l\'instant.</span>'}</div></div>`}
+  <div class="row"><button class="btn" id="f-ok">Enregistrer</button><button class="btn ghost" id="f-no">Annuler</button></div>`, sh => {
+    $('#f-no', sh).onclick = closeModal;
+    $$('.lchip', sh).forEach(b => b.onclick = () => b.classList.toggle('on'));
+    $('#f-ok', sh).onclick = () => {
+      const title = $('#f-t', sh).value.trim(); if (!title) return toast('Donne un titre');
+      const v = { title, date: $('#f-d', sh).value, start: $('#f-s', sh).value, end: $('#f-e', sh).value, repeat: $('#f-r', sh).value, need: $('#f-n', sh).value.trim() };
+      if ($('#f-k', sh)) { v.kind = $('#f-k', sh).value; v.links = $$('.lchip.on', sh).map(b => { const [k, id] = b.dataset.lk.split(':'); return { k, id }; }); }
+      if (ev) Object.assign(ev, v); else get().events.push({ id: uid(), cat, ...v });
+      save(); Sound.play('success'); closeModal(); render(); syncShare();
+    };
+  });
+}
+function eventSheet(id, dateStr) {
+  const s = get(); let ev = s.events.find(x => x.id === id) || virtualEvents().find(x => x.id === id); if (!ev) return;
+  if (ev.cat === 'sport') return sportEventSheet(ev, dateStr);
+  if (ev.virtual) return openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(ev.date)}<br>${esc(ev.note || '')}</p><br><div class="row"><button class="btn" id="c-done">✂️ J'y suis allé</button><button class="btn ghost" id="c-x">Fermer</button></div>`, sh => { $('#c-done', sh).onclick = cutDone; $('#c-x', sh).onclick = closeModal; });
+  const p = pollFor(ev), me = s.profile.handle, group = ev.source || me;
+  openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${ev.source ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
+  <div class="lnks">${(ev.links || []).map(l => linkables().find(x => x.id === l.id)).filter(Boolean).map(x => `<button class="lnk" data-open="${x.k}:${x.id}">${x.icon} ${esc(x.title)} <span>›</span></button>`).join('')}<button class="lnk add" id="e-newnote">＋ Nouvelle note pour ce cours</button></div><br>
+  ${p ? pollHTML(p) : `<div class="field"><label>Poser une question à ceux qui ont ce cours</label><input id="q-t" placeholder="On a besoin des EPI ?"><button class="btn sm" id="q-go" style="margin-top:8px;align-self:flex-start">🗳 Lancer le vote</button></div>`}
+  <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button><button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
+    $('#e-x', sh).onclick = closeModal;
+    $$('[data-open]', sh).forEach(b => b.onclick = () => { const [k, i] = b.dataset.open.split(':'); closeModal(); if (k === 'note') { go('notes'); openNote(i); } else openBlob(i, s.docs.find(d => d.id === i)?.name); });
+    $('#e-newnote', sh).onclick = () => { const n = { id: uid(), mode: 'text', title: `${ev.title} — ${fmtDate(dateStr)}`, body: '', date: dateStr, quick: false, created: Date.now() }; s.notes.push(n); (ev.links ||= []).push({ k: 'note', id: n.id }); save(); closeModal(); go('notes'); openNote(n.id); };
+    $('#e-edit', sh).onclick = () => eventForm(ev);
+    $('#e-del', sh).onclick = () => { s.events = s.events.filter(x => x.id !== id); save(); closeModal(); renderSched(); syncShare(); };
+    const go = $('#q-go', sh); if (go) go.onclick = async () => {
+      const q = $('#q-t', sh).value.trim(); if (!q) return toast('Écris ta question');
+      try { await api.createPoll(group, ev.title, q); await loadPolls(); Sound.play('success'); closeModal(); renderSched(); } catch (er) { toast('Impossible : ' + er.message); }
+    };
+    bindVotes(sh);
+  });
+}
+async function syncShare() { if (!get().profile.handle) return; try { await api.setShare(get().settings.shareProf, get().events.filter(e => e.cat === 'pro' && !e.source)); } catch { /* hors-ligne */ } }
+
+// ---------- votes ----------
+function pendingVotes() { return ui.polls.some(p => !p.yes.includes(get().profile.handle) && !p.no.includes(get().profile.handle)); }
+async function loadPolls() {
+  const s = get(); const groups = [...new Set([s.profile.handle, ...s.events.map(e => e.source).filter(Boolean)])].filter(Boolean);
+  try { ui.polls = groups.length ? await api.polls(groups) : []; } catch { ui.polls = []; }
+  renderRail();
+}
+function pollHTML(p) {
+  const me = get().profile.handle, t = p.yes.length + p.no.length || 1, mine = p.yes.includes(me) ? 'y' : p.no.includes(me) ? 'n' : '';
+  return `<div class="glass" style="padding:14px;border-radius:22px;margin-bottom:10px" data-poll="${p.id}"><b>🗳 ${esc(p.question)}</b><div class="sub">Cours : ${esc(p.eventKey)} · groupe @${esc(p.group)}</div>
+  <div class="bar"><i class="y" style="width:${p.yes.length / t * 100}%"></i><i class="n" style="width:${p.no.length / t * 100}%"></i></div>
+  <div class="row"><button class="btn sm ${mine === 'y' ? '' : 'ghost'}" data-vote="1">👍 Oui (${p.yes.length})</button><button class="btn sm ${mine === 'n' ? '' : 'ghost'}" data-vote="0">👎 Non (${p.no.length})</button></div></div>`;
+}
+function bindVotes(root) {
+  $$('[data-vote]', root).forEach(b => b.onclick = async () => {
+    const id = b.closest('[data-poll]').dataset.poll; Sound.play('vote');
+    try { await api.vote(id, b.dataset.vote === '1'); await loadPolls(); const box = b.closest('[data-poll]'); const p = ui.polls.find(x => x.id === id); if (p) { box.outerHTML = pollHTML(p); bindVotes(root); } if (ui.tab === 'sched') renderSched(); } catch (er) { toast(er.message); }
+  });
+}
+
+// ---------- notes ----------
+function noteCard(n) {
+  const holdable = n.origin ? 'data-origin="1"' : '';
+  return `<div class="card" data-note="${n.id}" ${holdable}><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
+}
+function renderNotes() {
+  const P = $('#p-notes'), s = get(), m = ui.nMode;
+  const modes = [['note', '⚡ Note'], ['text', '📝 Texte'], ['long', '🗄 Long terme']];
+  let body = '';
+  if (m === 'note') {
+    const list = s.notes.filter(n => n.mode === 'note').sort((a, b) => b.created - a.created);
+    body = `<div class="glass" style="padding:14px;border-radius:24px"><textarea id="qn-t" style="min-height:64px" placeholder="Écris vite un truc à ne pas oublier…"></textarea>
+    <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-qd="today">Aujourd'hui</button><button class="btn ghost sm" data-qd="tomorrow">Demain</button><input id="qn-d" type="date" style="width:auto" value="${ui.quickDate || ''}"><div class="grow"></div><button class="btn" id="qn-ok">Ajouter</button></div></div>
+    <div class="scroll" style="margin-top:12px">${list.length ? '<div class="cards">' + list.map(noteCard).join('') + '</div>' : '<div class="empty"><big>⚡</big>Tes notes rapides apparaîtront ici.</div>'}</div>`;
+  } else if (m === 'text') {
+    const list = s.notes.filter(n => n.mode === 'text').sort((a, b) => b.created - a.created);
+    body = `<div class="row"><button class="btn" data-newtext>＋ Nouvelle note</button><button class="btn ghost" data-import>📥 Importer depuis un autre bloc-notes</button></div>
+    <div class="scroll" style="margin-top:12px">${list.length ? '<div class="cards">' + list.map(noteCard).join('') + '</div>' : `<div class="empty"><big>📝</big>Cours, leçons, évaluations…<br>Importe tes notes Samsung Notes, Google Keep, Notes de Xiaomi/Oppo/Nothing, Pixel… (fichiers txt, md, html, pdf, images, sdocx).</div>`}</div>
+    <div class="hint"><span data-k="⏺">Appui long sur une note importée = ouvre l'app d'origine</span></div>`;
+  } else {
+    const docs = s.docs;
+    body = `<div class="row"><button class="btn" data-adddoc>＋ Ajouter un document</button><span class="sub">Stocké uniquement sur cet appareil.</span></div>
+    <div class="scroll" style="margin-top:12px">${docs.length ? '<div class="cards">' + docs.map(d => `<div class="card" data-doc="${d.id}"><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>`).join('') + '</div>' : '<div class="empty"><big>🗄</big>Documents du dentiste, PDF administratifs, convention de stage…</div>'}</div>`;
+  }
+  P.innerHTML = topbar('Notes', pills(modes, m, 'nm')) + `<div class="glass panel" style="position:relative;overflow:hidden">${body}<div class="editor" id="editor"></div></div>`;
+}
+const docIcon = d => /pdf/.test(d.type) ? '📕' : /image/.test(d.type) ? '🖼' : /word|doc/.test(d.type) ? '📘' : '📄';
+function quickDateVal(k) { return iso(k === 'today' ? new Date() : addDays(new Date(), 1)); }
+$('#p-notes').addEventListener('click', e => {
+  const t = e.target;
+  const nm = t.closest('[data-nm]'); if (nm) { ui.nMode = nm.dataset.nm; return renderNotes(); }
+  const qd = t.closest('[data-qd]'); if (qd) { $('#qn-d').value = quickDateVal(qd.dataset.qd); return; }
+  if (t.closest('#qn-ok')) return addQuickNote();
+  if (t.closest('[data-newtext]')) return openNote(null);
+  if (t.closest('[data-import]')) return importFlow();
+  if (t.closest('[data-adddoc]')) return addDocs();
+  const dc = t.closest('[data-doc]'); if (dc) return docSheet(dc.dataset.doc);
+  const n = t.closest('[data-note]'); if (n && !n.dataset.justheld) return openNote(n.dataset.note);
+});
+function addQuickNote() {
+  const body = $('#qn-t').value.trim(), date = $('#qn-d').value; if (!body) return toast('Écris quelque chose');
+  const n = { id: uid(), mode: 'note', title: '', body, date: date || null, quick: false, created: Date.now() };
+  get().notes.push(n); save();
+  if (!date) { Sound.play('pop'); toast('Note ajoutée'); return renderNotes(); }
+  openModal(`<h2>📅 Pour le ${fmtDate(date)}</h2><p class="sub">Veux-tu la reporter dans le volet rapide de ton emploi du temps pour qu'on te la rappelle ?</p><br><div class="row"><button class="btn" id="yes">⚡ Oui, reporter</button><button class="btn ghost" id="no">Non, garder ici</button></div>`, sh => {
+    $('#yes', sh).onclick = () => { n.quick = true; save(); Sound.play('success'); closeModal(); renderNotes(); toast('Ajoutée au volet rapide ⚡'); };
+    $('#no', sh).onclick = () => { closeModal(); renderNotes(); };
+  });
+}
+// éditeur plein panneau
+let cur = null;
+function openNote(id) {
+  const s = get(), n = id ? s.notes.find(x => x.id === id) : { id: uid(), mode: 'text', title: '', body: '', created: Date.now(), isNew: true };
+  if (!n) return; cur = n;
+  if (ui.tab !== 'notes') { ui.tab = 'notes'; go('notes'); }
+  const ed = $('#editor'); if (!ed) return;
+  ed.innerHTML = `<div class="row"><input id="ed-t" placeholder="Titre" value="${esc(n.title)}" style="flex:1;font-weight:800"><button class="btn sm" id="ed-ok">✓ Fermer</button></div>
+  <textarea id="ed-b" placeholder="Écris ton cours, une leçon, une évaluation…">${esc(n.body)}</textarea>
+  <div class="row">${n.blob ? '<button class="btn ghost sm" id="ed-file">📎 Ouvrir le fichier</button>' : ''}${n.origin ? `<button class="btn ghost sm" id="ed-orig">↗ Ouvrir dans ${esc(n.origin.app)}</button>` : ''}<input id="ed-d" type="date" style="width:auto" value="${n.date || ''}" title="Date de rappel"><label class="chip"><input id="ed-q" type="checkbox" style="width:auto" ${n.quick ? 'checked' : ''}> ⚡ volet rapide</label><div class="grow"></div>${n.isNew ? '' : '<button class="btn ghost sm" id="ed-del">Supprimer</button>'}</div>`;
+  ed.classList.add('on'); Sound.play('open');
+  $('#ed-ok').onclick = () => { saveEditor(); closeEditor(); };
+  const del = $('#ed-del'); if (del) del.onclick = () => { s.notes = s.notes.filter(x => x.id !== n.id); S.delBlob(n.id).catch(() => {}); save(); cur = null; closeEditor(true); };
+  const f = $('#ed-file'); if (f) f.onclick = () => openBlob(n.id, n.blobName);
+  const o = $('#ed-orig'); if (o) o.onclick = () => openOriginal(n);
+}
+function saveEditor() {
+  if (!cur) return; const n = cur, s = get();
+  n.title = $('#ed-t').value.trim(); n.body = $('#ed-b').value; n.date = $('#ed-d').value || null; n.quick = $('#ed-q').checked;
+  if (n.isNew) { if (!n.title && !n.body) return; delete n.isNew; s.notes.push(n); }
+  save();
+}
+function closeEditor(skip) { const ed = $('#editor'); if (!ed || !ed.classList.contains('on')) return; if (!skip && cur) saveEditor(); ed.classList.remove('on'); cur = null; Sound.play('back'); render(); }
+// appui long -> ouvre l'app d'origine
+let holdT, held = false;
+document.addEventListener('pointerdown', e => {
+  const c = e.target.closest('.card[data-origin]'); if (!c) return; held = false;
+  holdT = setTimeout(() => { held = true; c.classList.add('holding'); c.dataset.justheld = '1'; Sound.play('hold'); const n = get().notes.find(x => x.id === c.dataset.note); setTimeout(() => { openOriginal(n); c.classList.remove('holding'); setTimeout(() => delete c.dataset.justheld, 300); }, 520); }, 480);
+});
+['pointerup', 'pointerleave', 'pointercancel', 'scroll'].forEach(ev => document.addEventListener(ev, () => clearTimeout(holdT), true));
+function openOriginal(n) {
+  if (!n || !n.origin) return toast('Cette note a été créée ici.');
+  const T = window.__TAURI__, uri = n.origin.uri;
+  if (uri && T?.core) { T.core.invoke('open_original', { uri, app: n.origin.app }).catch(() => toast(`Ouvre ${n.origin.app} pour modifier cette note.`)); }
+  else toast(`↗ ${n.origin.app} s'ouvrira ici dans l'app Android (voir README).`);
+}
+// import
+const APPS = { sdocx: 'Samsung Notes', sdoc: 'Samsung Notes', snb: 'Samsung Notes', spd: 'Samsung Notes', html: 'Google Keep / Notes', json: 'Google Keep', md: 'Markdown', txt: 'Bloc-notes', pdf: 'PDF', png: 'Dessin', jpg: 'Dessin', jpeg: 'Dessin', webp: 'Dessin', note: 'Notes (Xiaomi/Oppo)', docx: 'Word' };
+function importFlow() {
+  const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.txt,.md,.html,.json,.pdf,.png,.jpg,.jpeg,.webp,.sdocx,.sdoc,.snb,.spd,.note,.docx' });
+  inp.onchange = () => { const files = [...inp.files]; if (!files.length) return; chooseImport(files); };
+  inp.click();
+}
+function chooseImport(files) {
+  openModal(`<h2>📥 ${files.length} note${files.length > 1 ? 's' : ''} trouvée${files.length > 1 ? 's' : ''}</h2><p class="sub">Tout transférer, ou seulement certaines ?</p><br>
+  <div id="imp-l">${files.map((f, i) => `<label class="opt" style="cursor:pointer"><input type="checkbox" data-i="${i}" checked style="width:auto"><span><b>${esc(f.name)}</b><br><small>${esc(APPS[ext(f.name)] || 'Fichier')} · ${(f.size / 1024).toFixed(0)} Ko</small></span></label>`).join('')}</div>
+  <div class="row"><button class="btn" id="imp-go">Importer la sélection</button><button class="btn ghost" id="imp-all">Tout importer</button></div>`, sh => {
+    const run = async all => { const pick = files.filter((_, i) => all || $(`[data-i="${i}"]`, sh).checked); closeModal(); await doImport(pick); };
+    $('#imp-go', sh).onclick = () => run(false); $('#imp-all', sh).onclick = () => run(true);
+  });
+}
+const ext = n => (n.split('.').pop() || '').toLowerCase();
+async function doImport(files) {
+  let k = 0;
+  for (const f of files) {
+    const e = ext(f.name), app = APPS[e] || 'Fichier', n = { id: uid(), mode: 'text', title: f.name.replace(/\.[^.]+$/, ''), body: '', created: Date.now(), origin: { app, uri: null, name: f.name } };
+    if (['txt', 'md', 'json', 'html'].includes(e)) {
+      let t = await f.text();
+      if (e === 'html') t = new DOMParser().parseFromString(t, 'text/html').body.innerText || t;
+      if (e === 'json') { try { const j = JSON.parse(t); t = [j.title, j.textContent || j.text || j.content].filter(Boolean).join('\n\n') || t; if (j.title) n.title = j.title; } catch { /* brut */ } }
+      n.body = t;
+    } else { await S.putBlob(n.id, f); n.blob = true; n.blobName = f.name; n.body = `(${app} — ${f.name})`; }
+    get().notes.push(n); k++;
+  }
+  save(); Sound.play('success'); toast(`${k} note${k > 1 ? 's' : ''} importée${k > 1 ? 's' : ''} ✓`); renderNotes();
+}
+async function openBlob(id, name) { let b; try { b = await ensureBlob(get().docs.find(x => x.id === id) || get().notes.find(x => x.id === id) || { id }); } catch (er) { return toast('Téléchargement impossible : ' + er.message); } if (!b) return toast('Fichier introuvable'); const u = URL.createObjectURL(b); const a = Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }); if (!/pdf|image/.test(b.type)) a.download = name || 'fichier'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+// long terme
+function addDocs() {
+  const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true });
+  inp.onchange = async () => { for (const f of inp.files) { const id = uid(); await S.putBlob(id, f); get().docs.push({ id, name: f.name, type: f.type || '', size: f.size, tag: 'Document', added: Date.now() }); } save(); Sound.play('success'); renderNotes(); };
+  inp.click();
+}
+function docSheet(id) {
+  const d = get().docs.find(x => x.id === id); if (!d) return;
+  openModal(`<h2>${docIcon(d)} ${esc(d.name)}</h2><div class="field" style="margin-top:12px"><label>Catégorie</label><select id="d-tag">${['Document', 'Santé', 'Administratif', 'Stage / École', 'Banque / Assurance', 'Autre'].map(t => `<option ${d.tag === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div class="row"><button class="btn" id="d-open">Ouvrir</button><button class="btn ghost" id="d-del">Supprimer</button></div>`, sh => {
+    $('#d-tag', sh).onchange = ev => { d.tag = ev.target.value; save(); };
+    $('#d-open', sh).onclick = () => openBlob(id, d.name);
+    $('#d-del', sh).onclick = async () => { get().docs = get().docs.filter(x => x.id !== id); await S.delBlob(id); save(); closeModal(); renderNotes(); };
+  });
+}
+
+// ---------- social (façon Instagram) ----------
+const isOn = u => u && (u.me || (u.seen && Date.now() - u.seen < 150000));
+const lastSeen = u => isOn(u) ? 'en ligne' : u.seen ? 'vu ' + timeAgo(u.seen) : 'hors ligne';
+const dot = u => `<i class="onl ${isOn(u) ? 'on' : ''}"></i>`;
+const avatar = (u, cls = '') => u.avatar ? `<div class="av photo ${cls}"><img src="${u.avatar}" alt="">${dot(u)}</div>` : `<div class="av ${cls}" style="background:${u.color && u.color !== '#fff' ? u.color : 'rgba(255,255,255,.45)'}">${u.emoji || '🙂'}${dot(u)}</div>`;
+async function changeAvatar() {
+  const [f] = await pickImages(false); if (!f) return;
+  try { const p = get().profile; p.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); p.avatarSynced = false; saveNow(); Sound.play('success'); await ensureAccount(); render(); } catch (er) { toast(er.message); }
+}
+const SOC_TABS = [['feed', 'Fil'], ['msg', '💬 Messages'], ['votes', 'Votes'], ['post', 'Publier'], ['me', 'Profil']];
+async function renderSocial() {
+  if (ui.sTab === 'msg') return renderChat();
+  const P = $('#p-social'), s = get(), me = s.profile;
+  const tabs = SOC_TABS;
+  let users = [], body = '';
+  try { users = await api.users(); } catch { /* hors-ligne */ }
+  const stories = `<div class="stories"><div class="story" data-user="${esc(me.handle)}">${avatar({ emoji: me.emoji, avatar: me.avatar, me: 1 }, 'me')}Moi</div>${users.filter(u => u.handle !== me.handle).map(u => `<div class="story" data-user="${esc(u.handle)}">${avatar(u)}@${esc(u.handle)}</div>`).join('')}</div>`;
+  if (ui.sTab === 'feed') {
+    let posts = []; try { posts = await api.feed(); } catch (er) { body = `<div class="empty"><big>📡</big>Impossible de charger le fil.<br>${esc(er.message)}</div>`; }
+    body = body || `<div class="feed">${posts.map(postHTML).join('') || '<div class="empty"><big>🌱</big>Aucune publication.</div>'}</div>`;
+  } else if (ui.sTab === 'votes') {
+    await loadPolls();
+    body = `<div class="feed"><div class="sub" style="margin-bottom:10px">Les votes de tes classes / groupes (emplois du temps copiés).</div>${ui.polls.map(pollHTML).join('') || '<div class="empty"><big>🗳</big>Aucun vote. Copie l\'emploi du temps de quelqu\'un ou lance une question depuis un cours.</div>'}</div>`;
+  } else if (ui.sTab === 'post') {
+    const n = s.events.filter(e => e.cat === 'pro' && !e.source).length;
+    body = `<div class="feed"><div class="field"><label>Message</label><textarea id="po-t" placeholder="Partage quelque chose…"></textarea></div><div class="row"><button class="btn ghost sm" id="po-img">📷 Ajouter des photos</button><span class="sub">3 maximum</span></div><div class="thumbs" id="po-th">${thumbsHTML()}</div><label class="chip" style="display:inline-flex;gap:8px;margin-bottom:12px"><input id="po-s" type="checkbox" style="width:auto"> 📅 Joindre mon emploi du temps pro (${n} cours) — les autres pourront le télécharger</label><br><button class="btn" id="po-go">Publier</button></div>`;
+  } else body = profileHTML(me);
+  P.innerHTML = topbar('Social', pills(tabs, ui.sTab, 'st')) + (ui.sTab === 'me' ? '' : stories) + `<div class="glass panel"><div class="scroll">${body}</div></div>`;
+  bindVotes(P);
+}
+const thumbsHTML = () => ui.postImgs.map((u, i) => `<div><img src="${u}" alt=""><button data-rmimg="${i}" aria-label="Retirer">✕</button></div>`).join('');
+function postHTML(p) {
+  const tt = p.type === 'schedule' ? `<div class="miniTT">${(p.payload || []).slice(0, 6).map(e => `<div><b>${esc(e.title)}</b><span>${DAYS[(parse(e.date).getDay() + 6) % 7]} ${e.start || ''}</span></div>`).join('')}${(p.payload || []).length > 6 ? `<div class="sub">+ ${p.payload.length - 6} autres…</div>` : ''}</div>` : '';
+  return `<div class="post" data-post="${p.id}"><div class="head" data-user="${esc(p.author.handle)}" style="cursor:pointer">${avatar(p.author, 'sm')}<b>@${esc(p.author.handle)}</b><span class="sub">${timeAgo(p.t)}</span></div><div>${esc(p.caption)}</div>${p.images?.length ? `<div class="pimgs n${p.images.length}">${p.images.map(u => `<img src="${u}" alt="" data-zoom>`).join('')}</div>` : ''}${tt}<div class="acts"><button class="heart ${p.liked ? 'on' : ''}" data-like>${p.liked ? '❤️' : '🤍'}</button><span>${p.likes}</span>${p.type === 'schedule' ? '<button class="btn sm" data-dl style="margin-left:auto">⬇ Télécharger</button>' : ''}</div></div>`;
+}
+const timeAgo = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `il y a ${Math.max(m, 1)} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
+function profileHTML(me) {
+  const s = get();
+  return `<div class="feed" style="text-align:center"><button data-avatar style="display:block;margin:0 auto 6px" aria-label="Changer la photo">${avatar({ emoji: me.emoji, avatar: me.avatar }, 'big')}</button><button class="btn ghost sm" data-avatar>📷 Changer ma photo</button><h2 style="margin-top:10px">@${esc(me.handle)}</h2><p class="sub">${s.events.filter(e => e.cat === 'pro' && !e.source).length} cours · ${s.notes.length} notes</p><br>
+  <div style="text-align:left"><h3>Confidentialité</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="sh-pro" ${s.settings.shareProf ? 'checked' : ''} style="width:auto"><span><b>Autoriser la copie de mon emploi du temps pro</b><br><small>Les autres pourront le copier (ex. même école).</small></span></label></div></div>`;
+}
+$('#p-social').addEventListener('click', async e => {
+  const t = e.target;
+  if (chatClick(t)) return;
+  const st = t.closest('[data-st]'); if (st) { ui.sTab = st.dataset.st; Sound.play('swoosh'); return renderSocial(); }
+  const u = t.closest('[data-user]'); if (u) return userSheet(u.dataset.user);
+  const like = t.closest('[data-like]'); if (like) { const id = like.closest('[data-post]').dataset.post; Sound.play('pop'); try { await api.like(id); } catch (er) { return toast(er.message); } return renderSocial(); }
+  const dl = t.closest('[data-dl]'); if (dl) { const id = dl.closest('[data-post]').dataset.post; const posts = await api.feed(); const p = posts.find(x => x.id === id); return importSchedule(p.payload, p.author.handle); }
+  if (t.closest('[data-avatar]')) return changeAvatar();
+  const z = t.closest('[data-zoom]'); if (z) return openModal(`<img class="bigimg" src="${z.src}" alt="">`);
+  const rm = t.closest('[data-rmimg]'); if (rm) { ui.postImgs.splice(+rm.dataset.rmimg, 1); $('#po-th').innerHTML = thumbsHTML(); return; }
+  if (t.closest('#po-img')) { const room = 3 - ui.postImgs.length; if (room <= 0) return toast('3 photos maximum'); const fs = (await pickImages(true)).slice(0, room); for (const f of fs) { try { ui.postImgs.push(await fileToDataUrl(f)); } catch (er) { toast(er.message); } } $('#po-th').innerHTML = thumbsHTML(); Sound.play('pop'); return; }
+  if (t.closest('#po-go')) return doPost();
+  if (t.id === 'sh-pro') { get().settings.shareProf = t.checked; save(); await syncShare(); toast(t.checked ? 'Copie autorisée ✓' : 'Copie désactivée'); }
+});
+async function doPost() {
+  const caption = $('#po-t').value.trim(), sched = $('#po-s').checked, images = ui.postImgs.slice(); if (!caption && !sched && !images.length) return toast('Écris un message ou ajoute une photo');
+  const payload = sched ? get().events.filter(e => e.cat === 'pro' && !e.source).map(({ title, date, start, end, repeat, need }) => ({ id: uid(), cat: 'pro', title, date, start, end, repeat, need })) : undefined;
+  try { await api.post({ type: sched ? 'schedule' : 'text', caption: caption || (sched ? 'Mon emploi du temps 📅' : ''), payload, images }); ui.postImgs = []; Sound.play('success'); ui.sTab = 'feed'; renderSocial(); } catch (er) { toast('Échec : ' + er.message); }
+}
+function importSchedule(list, handle) {
+  const s = get(); s.events = s.events.filter(e => e.source !== handle);
+  (list || []).forEach(e => s.events.push({ ...e, id: uid(), cat: 'pro', source: handle }));
+  save(); Sound.play('success'); toast(`📅 Emploi du temps de @${handle} ajouté (${(list || []).length} cours)`); loadPolls();
+}
+async function userSheet(h) {
+  const me = get().profile; if (h === me.handle) { ui.sTab = 'me'; return renderSocial(); }
+  let u; try { u = await api.user(h); } catch (er) { return toast(er.message); }
+  openModal(`<div style="text-align:center"><div style="width:92px;margin:0 auto 10px">${avatar(u, 'big')}</div><h2>@${esc(u.handle)}</h2><p class="sub">${u.followers} abonné${u.followers > 1 ? 's' : ''} · ${lastSeen(u)}</p><br>
+  <div class="row" style="justify-content:center"><button class="btn ${u.followed ? 'ghost' : ''}" id="u-f">${u.followed ? 'Abonné ✓' : 'Suivre'}</button>${u.canCopy ? '<button class="btn" id="u-c">📅 Copier son emploi du temps pro</button>' : '<span class="chip">🔒 emploi du temps non partagé</span>'}</div></div>`, sh => {
+    $('#u-f', sh).onclick = async () => { const r = await api.follow(h); Sound.play('pop'); toast(r.followed ? 'Abonné ✓' : 'Désabonné'); closeModal(); renderSocial(); };
+    const c = $('#u-c', sh); if (c) c.onclick = async () => { try { importSchedule(await api.copySchedule(h), h); closeModal(); } catch (er) { toast(er.message); } };
+  });
+}
+
+
+// ---------- sport ----------
+const REGIONS = [['europe', '🇪🇺 Europe', false, false], ['amerique', '🌎 Amérique', false, false], ['afrique', '🌍 Afrique', true, false], ['asie', '🌏 Asie', true, true], ['ocean', '🏝 Océan Indien (Maurice, Réunion…)', true, false]];
+const MEALS = [['petit', '🥐 Petit-déjeuner'], ['dej', '🍽 Déjeuner'], ['collation', '🍎 Collation'], ['diner', '🍲 Dîner']];
+const SP = () => get().sport;
+function bmiInfo(b) {
+  const m = b.h / 100, bmi = b.w / (m * m), cut = b.asian ? [18.5, 23, 27.5] : [18.5, 25, 30];
+  let cat = null, col = '#7fd6c8';
+  if (!(b.age && b.age < 18)) { if (bmi < cut[0]) { cat = 'Insuffisance pondérale'; col = '#6aa8ff'; } else if (bmi < cut[1]) { cat = 'Poids normal'; col = '#5fe3a8'; } else if (bmi < cut[2]) { cat = 'Surpoids'; col = '#ffc857'; } else { cat = 'Obésité'; col = '#ff8a7a'; } }
+  return { bmi, cut, cat, col, lo: cut[0] * m * m, hi: cut[1] * m * m };
+}
+function waterTarget() {
+  const b = SP().body; if (!b.w) return 2000; const hot = (REGIONS.find(r => r[0] === b.region) || [])[2];
+  const trained = get().events.some(e => e.cat === 'sport' && occursOn(e, new Date()));
+  return Math.min(4500, Math.max(1500, Math.round((b.w * 33 + (hot ? 500 : 0) + (trained ? 500 : 0)) / 50) * 50));
+}
+const sp = { tab: 'day', date: iso(new Date()) };
+function renderSport() {
+  const P = $('#p-sport'), S = SP(), b = S.body, tabs = [['day', 'Jour'], ['sessions', 'Séances'], ['meals', 'Repas'], ['body', 'Corps'], ['notes', 'Notes']];
+  let body = '';
+  if (sp.tab === 'day') {
+    const today = iso(new Date()), ml = S.water[today] || 0, tg = waterTarget(), pc = Math.min(100, ml / tg * 100);
+    const sess = get().events.filter(e => e.cat === 'sport' && occursOn(e, new Date())), meals = S.meals.filter(m => m.d === today);
+    const bi = b.h && b.w ? bmiInfo(b) : null;
+    body = `<div class="cardrow">
+    <div class="box"><h3>💧 Eau aujourd'hui</h3><div class="water"><i style="width:0" data-w="${pc}"></i><b>${(ml / 1000).toFixed(2)} L / ${(tg / 1000).toFixed(2)} L</b></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-wat="250">+25 cl</button><button class="btn sm" data-wat="500">+50 cl</button><button class="btn ghost sm" data-wat="custom">Autre</button><button class="btn ghost sm" data-wat="-250">↩</button></div>
+      <div class="sub" style="margin-top:8px">${pc >= 100 ? '🎉 Objectif atteint !' : `Il reste ${((tg - ml) / 1000).toFixed(2)} L`}${b.w ? '' : ' · renseigne ton poids pour un objectif personnalisé'}</div></div>
+    <div class="box"><h3>📏 IMC</h3>${bi ? `<div class="kpis"><div class="kpi"><b>${bi.bmi.toFixed(1)}</b><small>IMC</small></div><div class="kpi"><b>${b.w} kg</b><small>poids</small></div></div><div class="sub" style="margin-top:8px">${bi.cat || 'Avant 18 ans l\'IMC se lit autrement (courbes de croissance).'}</div>` : '<div class="sub">Ajoute ta taille et ton poids.</div><br><button class="btn sm" data-sp="body">Configurer</button>'}</div>
+    <div class="box"><h3>🏋️ Séances du jour</h3>${sess.map(e => `<div class="mrow"><b>${esc(e.title)}</b><span class="sub">${e.start || ''}${e.end ? ' – ' + e.end : ''}</span></div>`).join('') || '<div class="sub">Repos aujourd\'hui 😌</div>'}<br><button class="btn ghost sm" data-addsess>＋ Séance</button></div>
+    <div class="box"><h3>🍽 Repas du jour</h3>${meals.map(m => `<div class="mrow"><span class="grow">${esc(m.name)}</span><span class="sub">${m.kcal ? m.kcal + ' kcal' : ''}</span></div>`).join('') || '<div class="sub">Rien noté pour l\'instant.</div>'}<br><button class="btn ghost sm" data-sp="meals">＋ Ajouter un plat</button></div></div>`;
+  } else if (sp.tab === 'sessions') {
+    const mon = mondayOf(new Date()), days = [...Array(7)].map((_, i) => addDays(mon, i));
+    body = `<div class="row"><button class="btn" data-addsess>＋ Nouvelle séance</button><span class="sub">Elles apparaissent aussi dans ton emploi du temps perso.</span></div><div style="margin-top:12px">${days.map((d, i) => { const l = get().events.filter(e => e.cat === 'sport' && occursOn(e, d)).sort((a, b) => (a.start || '').localeCompare(b.start || '')); return `<div class="box" style="margin-bottom:10px"><h3>${DAYS_L[i][0].toUpperCase() + DAYS_L[i].slice(1)} ${d.getDate()}</h3>${l.map(e => `<div class="mrow" data-sev="${e.id}" data-date="${iso(d)}" style="cursor:pointer"><b class="grow">${esc(e.title)}</b><span class="sub">${e.start || ''}${e.end ? ' – ' + e.end : ''}</span></div>`).join('') || '<div class="sub">—</div>'}</div>`; }).join('')}</div>`;
+  } else if (sp.tab === 'meals') {
+    const ms = S.meals.filter(m => m.d === sp.date);
+    body = `<div class="row"><button class="btn ghost sm" data-md="-1">‹</button><b>${fmtDate(sp.date)}</b><button class="btn ghost sm" data-md="1">›</button><div class="grow"></div><button class="btn" data-addmeal>＋ Plat</button></div><div style="margin-top:12px">${MEALS.map(([k, l]) => { const l2 = ms.filter(m => m.type === k); return `<div class="box" style="margin-bottom:10px"><h3>${l}</h3>${l2.map(m => `<div class="mrow"><span class="grow">${esc(m.name)}</span><span class="sub">${m.kcal ? m.kcal + ' kcal' : ''}</span><button data-delmeal="${m.id}" aria-label="Supprimer">✕</button></div>`).join('') || '<div class="sub">—</div>'}</div>`; }).join('')}<div class="sub">Les calories sont facultatives : note ce que tu veux suivre.</div></div>`;
+  } else if (sp.tab === 'body') {
+    const bi = b.h && b.w ? bmiInfo(b) : null, ws = S.weights.slice(-30);
+    let goalHTML = '';
+    if (b.goal && b.w) { const start = S.weights[0]?.kg ?? b.w, tot = Math.abs(start - b.goal) || 1, done = Math.min(1, Math.max(0, Math.abs(start - b.w) / tot)); const gb = b.h ? b.goal / ((b.h / 100) ** 2) : null;
+      goalHTML = `<div class="box"><h3>🎯 Objectif : ${b.goal} kg</h3><div class="water"><i style="width:0" data-w="${done * 100}"></i><b>${Math.round(done * 100)} %</b></div><div class="sub" style="margin-top:8px">${b.w === b.goal ? 'Atteint 🎉' : `Reste ${Math.abs(b.w - b.goal).toFixed(1)} kg ${b.w > b.goal ? 'à perdre' : 'à prendre'}`}</div>${gb && gb < 18.5 ? '<div class="chip" style="margin-top:8px;background:rgba(255,200,87,.35)">⚠ Cet objectif donne un IMC sous 18,5 : parle-en à un médecin ou un diététicien avant de le viser.</div>' : ''}</div>`; }
+    body = `<div class="cardrow"><div class="box"><h3>📏 Mon corps</h3>${bi ? `<div class="kpis"><div class="kpi"><b>${b.h}</b><small>cm</small></div><div class="kpi"><b>${b.w}</b><small>kg</small></div><div class="kpi"><b style="color:${bi.cat ? bi.col : '#fff'}">${bi.bmi.toFixed(1)}</b><small>IMC</small></div></div>
+      ${bi.cat ? `<div class="gauge">${[[15, bi.cut[0], '#6aa8ff'], [bi.cut[0], bi.cut[1], '#5fe3a8'], [bi.cut[1], bi.cut[2], '#ffc857'], [bi.cut[2], 40, '#ff8a7a']].map(([a, c, col]) => `<span style="width:${(c - a) / 25 * 100}%;background:${col}"></span>`).join('')}<em data-g="${Math.min(100, Math.max(0, (bi.bmi - 15) / 25 * 100))}" style="left:0"></em></div><div><b style="color:${bi.col}">${bi.cat}</b> <span class="sub">· poids de référence ${bi.lo.toFixed(0)}–${bi.hi.toFixed(0)} kg${b.asian ? ' (seuils adaptés à l\'Asie)' : ''}</span></div>` : '<div class="sub" style="margin-top:8px">Avant 18 ans, l\'IMC s\'interprète avec des courbes de croissance : demande à un médecin ou à l\'infirmier(e) scolaire.</div>'}` : '<div class="sub">Renseigne ta taille et ton poids pour calculer ton IMC.</div>'}
+      <div class="row" style="margin-top:12px"><button class="btn sm" data-editbody>✏️ Modifier</button><button class="btn ghost sm" data-addweight>⚖️ Noter mon poids</button></div><div class="sub" style="margin-top:8px">L'IMC est un repère général, pas un diagnostic.</div></div>${goalHTML}
+      <div class="box" style="grid-column:1/-1"><h3>Évolution du poids</h3>${ws.length > 1 ? chartSVG(ws, b.goal) : '<div class="sub">Note ton poids plusieurs fois pour voir la courbe.</div>'}</div></div>`;
+  } else {
+    body = `<div class="row"><button class="btn" data-addsn>＋ Noter une séance</button></div><div style="margin-top:12px">${S.notes.length ? '<div class="cards">' + S.notes.slice().reverse().map(n => `<div class="card" data-sn="${n.id}"><h3>${esc(n.title || 'Séance')}</h3><p>${esc(n.body)}</p><div class="meta"><span class="chip">📅 ${fmtDate(n.d)}</span></div></div>`).join('') + '</div>' : '<div class="empty"><big>📓</big>Ton carnet de séances : exercices, charges, ressenti…</div>'}</div>`;
+  }
+  P.innerHTML = topbar('Sport', pills(tabs, sp.tab, 'sp')) + `<div class="glass panel"><div class="scroll">${body}</div></div>`;
+  requestAnimationFrame(() => requestAnimationFrame(() => { $$('[data-w]', P).forEach(e => e.style.width = e.dataset.w + '%'); $$('[data-g]', P).forEach(e => e.style.left = e.dataset.g + '%'); }));
+  if (sp.tab === 'body' && !b.h && !sp.asked) { sp.asked = true; setTimeout(bodyForm, 350); }
+}
+function chartSVG(ws, goal) {
+  const W = 600, H = 150, p = 24, vals = ws.map(x => x.kg).concat(goal ? [goal] : []), mn = Math.min(...vals) - 1, mx = Math.max(...vals) + 1;
+  const X = i => p + i / (ws.length - 1) * (W - 2 * p), Y = v => H - p - (v - mn) / (mx - mn) * (H - 2 * p);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${goal ? `<line x1="${p}" x2="${W - p}" y1="${Y(goal)}" y2="${Y(goal)}" stroke="#5fe3a8" stroke-dasharray="6 6" stroke-width="2"/>` : ''}<polyline fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" points="${ws.map((x, i) => `${X(i)},${Y(x.kg)}`).join(' ')}"/>${ws.map((x, i) => `<circle cx="${X(i)}" cy="${Y(x.kg)}" r="4" fill="#fff"/>`).join('')}<text x="${p}" y="14" fill="#fff" font-size="13">${mx.toFixed(0)} kg</text><text x="${p}" y="${H - 4}" fill="#fff" font-size="13">${mn.toFixed(0)} kg</text></svg>`;
+}
+function bodyForm() {
+  const b = SP().body;
+  openModal(`<h2>📏 Mon corps</h2><p class="sub">Pour calculer ton IMC et ton objectif d'eau. Reste sur cet appareil.</p><br>
+  <div class="row"><div class="field" style="flex:1"><label>Taille (cm)</label><input id="b-h" type="number" inputmode="decimal" min="100" max="230" value="${b.h ?? ''}"></div><div class="field" style="flex:1"><label>Poids (kg)</label><input id="b-w" type="number" inputmode="decimal" min="30" max="250" step="0.1" value="${b.w ?? ''}"></div></div>
+  <div class="row"><div class="field" style="flex:1"><label>Âge</label><input id="b-a" type="number" inputmode="numeric" min="10" max="99" value="${b.age ?? ''}"></div><div class="field" style="flex:1"><label>Objectif de poids (kg)</label><input id="b-g" type="number" inputmode="decimal" step="0.1" placeholder="optionnel" value="${b.goal ?? ''}"></div></div>
+  <div class="field"><label>Région (climat et seuils d'IMC)</label><select id="b-r"><option value="">— choisir —</option>${REGIONS.map(([k, l]) => `<option value="${k}" ${b.region === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <label class="opt" style="cursor:pointer"><input type="checkbox" id="b-as" ${b.asian ? 'checked' : ''} style="width:auto"><span><b>Origines asiatiques</b><br><small>Utilise les seuils d'IMC recommandés pour les populations asiatiques (23 / 27,5).</small></span></label>
+  <div class="row"><button class="btn" id="b-ok">Enregistrer</button><button class="btn ghost" id="b-no">Plus tard</button></div>`, sh => {
+    $('#b-r', sh).onchange = e => { const r = REGIONS.find(x => x[0] === e.target.value); if (r) $('#b-as', sh).checked = r[3]; };
+    $('#b-no', sh).onclick = closeModal;
+    $('#b-ok', sh).onclick = () => {
+      const h = +$('#b-h', sh).value, w = +$('#b-w', sh).value; if (!(h >= 100 && h <= 230) || !(w >= 30 && w <= 250)) return toast('Vérifie la taille (cm) et le poids (kg)');
+      const S = SP(); Object.assign(S.body, { h, w, age: +$('#b-a', sh).value || null, goal: +$('#b-g', sh).value || null, region: $('#b-r', sh).value || null, asian: $('#b-as', sh).checked });
+      const today = iso(new Date()), last = S.weights[S.weights.length - 1]; if (!last || last.kg !== w) { S.weights = S.weights.filter(x => x.d !== today); S.weights.push({ d: today, kg: w }); }
+      save(); Sound.play('success'); closeModal(); render();
+    };
+  });
+}
+function simpleForm(title, fields, onOk, okLabel = 'Ajouter') {
+  openModal(`<h2>${title}</h2><br>${fields.map(f => `<div class="field"><label>${f.l}</label>${f.type === 'select' ? `<select id="sf-${f.id}">${f.o.map(([k, l]) => `<option value="${k}" ${f.v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : f.type === 'area' ? `<textarea id="sf-${f.id}" placeholder="${f.p || ''}">${esc(f.v || '')}</textarea>` : `<input id="sf-${f.id}" type="${f.type || 'text'}" ${f.type === 'number' ? 'inputmode="decimal" step="any"' : ''} placeholder="${f.p || ''}" value="${esc(f.v ?? '')}">`}</div>`).join('')}<div class="row"><button class="btn" id="sf-ok">${okLabel}</button><button class="btn ghost" id="sf-no">Annuler</button></div>`, sh => {
+    $('#sf-no', sh).onclick = closeModal; $('#sf-ok', sh).onclick = () => { const v = {}; fields.forEach(f => v[f.id] = $('#sf-' + f.id, sh).value); if (onOk(v) !== false) closeModal(); };
+  });
+}
+function sportEventSheet(ev, dateStr) {
+  openModal(`<h2>🏋️ ${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr || ev.date)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}</p><br><div class="row"><button class="btn" id="se-n">📓 Noter la séance</button><button class="btn ghost sm" id="se-e">Modifier</button><button class="btn ghost sm" id="se-d">Supprimer</button></div>`, sh => {
+    $('#se-e', sh).onclick = () => eventForm(ev, 'sport');
+    $('#se-d', sh).onclick = () => { get().events = get().events.filter(x => x.id !== ev.id); save(); closeModal(); render(); };
+    $('#se-n', sh).onclick = () => { closeModal(); setTimeout(() => sportNoteForm(null, ev.title), 50); };
+  });
+}
+function sportNoteForm(n, title = '') {
+  simpleForm(n ? 'Modifier la séance' : '📓 Noter une séance', [{ id: 't', l: 'Titre', v: n ? n.title : title, p: 'Pecs / triceps, 5 km…' }, { id: 'd', l: 'Date', type: 'date', v: n ? n.d : iso(new Date()) }, { id: 'b', l: 'Détails', type: 'area', v: n ? n.body : '', p: 'Exercices, charges, séries, ressenti…' }], v => {
+    if (!v.t.trim() && !v.b.trim()) { toast('Écris quelque chose'); return false; }
+    if (n) Object.assign(n, { title: v.t.trim(), d: v.d, body: v.b }); else SP().notes.push({ id: uid(), title: v.t.trim(), d: v.d, body: v.b });
+    save(); Sound.play('success'); sp.tab = 'notes'; render();
+  }, 'Enregistrer');
+}
+$('#p-sport').addEventListener('click', e => {
+  const t = e.target, S = SP();
+  const x = t.closest('[data-sp]'); if (x) { sp.tab = x.dataset.sp; Sound.play('swoosh'); return renderSport(); }
+  if (t.closest('[data-addsess]')) return eventForm(null, 'sport');
+  const se = t.closest('[data-sev]'); if (se) { const ev = get().events.find(v => v.id === se.dataset.sev); return ev && sportEventSheet(ev, se.dataset.date); }
+  const wat = t.closest('[data-wat]'); if (wat) {
+    const add = ml => { const d = iso(new Date()); S.water[d] = Math.max(0, (S.water[d] || 0) + ml); save(); Sound.play(ml > 0 ? 'pop' : 'back'); renderSport(); };
+    if (wat.dataset.wat === 'custom') return simpleForm('💧 Ajouter de l\'eau', [{ id: 'm', l: 'Quantité (cl)', type: 'number', p: '33' }], v => { const n = +v.m; if (!(n > 0 && n < 300)) { toast('Entre une quantité en cl'); return false; } add(n * 10); });
+    return add(+wat.dataset.wat);
+  }
+  const md = t.closest('[data-md]'); if (md) { sp.date = iso(addDays(parse(sp.date), +md.dataset.md)); return renderSport(); }
+  if (t.closest('[data-addmeal]')) return simpleForm('🍽 Ajouter un plat', [{ id: 'y', l: 'Repas', type: 'select', o: MEALS, v: 'dej' }, { id: 'n', l: 'Plat', p: 'Riz, poulet, légumes…' }, { id: 'k', l: 'Calories (facultatif)', type: 'number', p: 'kcal' }], v => { if (!v.n.trim()) { toast('Nomme le plat'); return false; } S.meals.push({ id: uid(), d: sp.date, type: v.y, name: v.n.trim(), kcal: +v.k || null }); save(); Sound.play('pop'); renderSport(); });
+  const dm = t.closest('[data-delmeal]'); if (dm) { S.meals = S.meals.filter(m => m.id !== dm.dataset.delmeal); save(); return renderSport(); }
+  if (t.closest('[data-editbody]')) return bodyForm();
+  if (t.closest('[data-addweight]')) return simpleForm('⚖️ Noter mon poids', [{ id: 'w', l: 'Poids (kg)', type: 'number', v: S.body.w ?? '' }], v => { const w = +v.w; if (!(w >= 30 && w <= 250)) { toast('Poids invalide'); return false; } const d = iso(new Date()); S.weights = S.weights.filter(x => x.d !== d); S.weights.push({ d, kg: w }); S.body.w = w; save(); Sound.play('success'); renderSport(); });
+  if (t.closest('[data-addsn]')) return sportNoteForm(null);
+  const sn = t.closest('[data-sn]'); if (sn) { const n = S.notes.find(v => v.id === sn.dataset.sn); return openModal(`<h2>${esc(n.title || 'Séance')}</h2><p class="sub">${fmtDate(n.d)}</p><p style="white-space:pre-wrap;margin:12px 0">${esc(n.body)}</p><div class="row"><button class="btn" id="n-e">Modifier</button><button class="btn ghost" id="n-d">Supprimer</button></div>`, sh => { $('#n-e', sh).onclick = () => sportNoteForm(n); $('#n-d', sh).onclick = () => { S.notes = S.notes.filter(v => v.id !== n.id); save(); closeModal(); renderSport(); }; }); }
+});
+
+// ---------- réglages ----------
+// ---- Sélecteur de couleur maison (palette + carré saturation/luminosité + teinte) ----
+const SWATCHES = ['#be6ee0', '#a24fb4', '#7d91dc', '#4a7bd8', '#50b9d2', '#3fb6b0', '#5acd82', '#a8d86a', '#e8d44a', '#f5a550', '#f2784b', '#e8584f', '#e8808a', '#ff4080', '#c9b8a8', '#8a93a8'];
+const rgb2hsv = h => { const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255), m = Math.max(r, g, b), d = m - Math.min(r, g, b); let H = 0; if (d) H = m === r ? ((g - b) / d + 6) % 6 : m === g ? (b - r) / d + 2 : (r - g) / d + 4; return [H * 60, m ? d / m : 0, m]; };
+const hsv2hex = (H, S, V) => '#' + [5, 3, 1].map(n => { const k = (n + H / 60) % 6, v = V - V * S * Math.max(0, Math.min(k, 4 - k, 1)); return Math.round(v * 255).toString(16).padStart(2, '0'); }).join('');
+function colorPicker(cur, onChange) {
+  let [H, S, V] = rgb2hsv(/^#[0-9a-f]{6}$/i.test(cur) ? cur : '#be6ee0'); const orig = cur;
+  openModal(`<h2>Couleur</h2><br><div class="cp"><div class="cp-sv" id="cp-sv"><i id="cp-k"></i></div><input type="range" class="cp-h" id="cp-h" min="0" max="359" value="${Math.round(H)}"></div>
+  <div class="cp-row"><div class="cp-prev" id="cp-p"></div><input id="cp-x" maxlength="7" spellcheck="false"></div>
+  <div class="cp-sw">${SWATCHES.map(c => `<button type="button" data-sw="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}</div>
+  <div class="row"><button class="btn" id="cp-ok">Valider</button><button class="btn ghost" id="cp-no">Annuler</button></div>`, sh => {
+    const sv = $('#cp-sv', sh), k = $('#cp-k', sh), hs = $('#cp-h', sh), px = $('#cp-x', sh), pv = $('#cp-p', sh);
+    const upd = (fire = true) => { const hex = hsv2hex(H, S, V); sv.style.background = `linear-gradient(transparent,#000),linear-gradient(90deg,#fff,hsl(${H},100%,50%))`; k.style.left = S * 100 + '%'; k.style.top = (1 - V) * 100 + '%'; pv.style.background = hex; if (document.activeElement !== px) px.value = hex; if (fire) onChange(hex); };
+    const mv = e => { const r = sv.getBoundingClientRect(); S = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); V = 1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)); upd(); };
+    sv.onpointerdown = e => { sv.setPointerCapture(e.pointerId); mv(e); sv.onpointermove = mv; }; sv.onpointerup = () => { sv.onpointermove = null; };
+    hs.oninput = () => { H = +hs.value; upd(); };
+    px.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(px.value)) { [H, S, V] = rgb2hsv(px.value); hs.value = Math.round(H); upd(); } };
+    sh.onclick = e => { const b = e.target.closest('[data-sw]'); if (b) { [H, S, V] = rgb2hsv(b.dataset.sw); hs.value = Math.round(H); upd(); } };
+    $('#cp-ok', sh).onclick = closeModal; $('#cp-no', sh).onclick = () => { onChange(orig); closeModal(); }; upd(false);
+  });
+}
+// ---- Fond personnalisable ----
+const BG_APPS = [['sched', 'Emploi du temps', '#be6ee0'], ['notes', 'Notes', '#f5a550'], ['social', 'Social', '#50b9d2'], ['sport', 'Sport', '#5acd82'], ['settings', 'Réglages', '#7d91dc']];
+const BG_PAT = { squares: ['Carrés arrondis (3DS)', "<rect x='3' y='3' width='40' height='40' rx='11' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 46], dots: ['Points', "<circle cx='12' cy='12' r='2.2' fill='white' fill-opacity='.12'/>", 24], lines: ['Lignes', "<path d='M0 15h30' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 30], diamonds: ['Losanges', "<path d='M20 3l17 17-17 17L3 20z' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 40], none: ['Sans motif'] };
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
+function applyBg() {
+  const b = get().settings.bg || {}, col = b.colors || {}, pat = BG_PAT[b.pattern] ? b.pattern : 'squares', sty = b.style || 'glow';
+  let css = BG_APPS.map(([k, , d]) => `body[data-tab=${k}]{--hue:${hex2rgb(col[k] || d)}}`).join('');
+  const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };
+  css += `#bg{background:${bgs[sty] || bgs.glow}}`;
+  if (pat === 'none') css += '#bg::before{display:none}'; else { const [, svg, n] = BG_PAT[pat]; css += `#bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='${n}' height='${n}'>${svg.replace(/</g, '%3C').replace(/>/g, '%3E')}</svg>")}`; }
+  let el = document.getElementById('bgstyle'); if (!el) { el = document.createElement('style'); el.id = 'bgstyle'; document.head.appendChild(el); } el.textContent = css;
+}
+function bgSettingsHTML(s) {
+  const b = s.settings.bg || {}, col = b.colors || {};
+  const sel = (id, cur, opts) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  return `<h3>Fond d'écran</h3><div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>
+  <div class="field"><label>Type de fond</label>${sel('bg-sty', b.style || 'glow', [['glow', 'Halo en haut'], ['gradient', 'Dégradé'], ['aurora', 'Aurore'], ['flat', 'Uni teinté']])}</div>
+  <div class="field"><label>Couleur de chaque app</label><div class="bgcols">${BG_APPS.map(([k, l, d]) => `<button type="button" class="bgc" data-bgc="${k}" data-def="${d}"><i class="bgsw" style="--c:${col[k] || d}"></i><span>${l}</span></button>`).join('')}</div></div>
+  <button class="btn ghost sm" id="bg-reset">↺ Remettre le fond par défaut</button><br><br>`;
+}
+function renderSettings() {
+  const P = $('#p-settings'), s = get(), p = s.profile;
+  P.innerHTML = topbar('Réglages') + `<div class="glass panel"><div class="scroll">
+  <div class="feed">
+  <h3>Profil</h3><div class="field"><label>Pseudo</label><input id="s-h" value="${esc(p.handle)}"></div>
+  <div class="field"><label>Rappel des notes rapides</label><select id="s-qm">${[['after-class', 'Après les cours'], ['home', 'Quand je rentre chez moi'], ['time', 'À une heure précise']].map(([k, l]) => `<option value="${k}" ${p.quickMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <div class="field"><label>Heure (si pas "après les cours")</label><input id="s-qt" type="time" value="${p.quickTime}"></div>
+  <h3>Coiffeur</h3><div class="field"><label>Dernier passage</label><input id="s-lc" type="date" value="${p.lastCut || ''}"></div><div class="field"><label>Prochain souhaité</label><input id="s-nc" type="date" value="${p.nextCut || ''}"></div>
+  <button class="btn ghost sm" id="s-cut">✂️ J'y suis allé aujourd'hui</button><br><br>
+  <h3>Partage</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="s-sp" ${s.settings.shareProf ? 'checked' : ''} style="width:auto"><span>Autoriser la copie de mon emploi du temps <b>pro</b></span></label>
+  <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-spp" ${s.settings.sharePerso ? 'checked' : ''} style="width:auto"><span>Autoriser la copie de mon emploi du temps <b>perso</b></span></label>
+  <div class="row"><button class="btn ghost sm" data-avatar>📷 Changer ma photo de profil</button></div><br>
+  ${accountHTML(s)}${bgSettingsHTML(s)}<h3>Appareil</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="s-snd" ${s.settings.sound ? 'checked' : ''} style="width:auto"><span>Sons d'interaction</span></label>
+  <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-nt" ${s.settings.notifs ? 'checked' : ''} style="width:auto"><span>Notifications de rappel</span></label>
+  <h3>Serveur Cloudflare</h3><div class="field"><label>URL de ton Worker (vide = mode démo local)</label><input id="s-api" placeholder="https://re-uuind-api.ton-compte.workers.dev" value="${esc(s.settings.apiUrl)}"></div>
+  ${updateHTML()}<div class="row"><button class="btn" id="s-ok">Enregistrer</button><button class="btn ghost" id="s-reset">Tout effacer</button></div></div></div></div>`;
+}
+const bgSave = () => { const s = get(); s.settings.bg = s.settings.bg || {}; applyBg(); saveNow(); };
+$('#p-settings').addEventListener('change', e => { const t = e.target; if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
+$('#p-settings').addEventListener('click', async e => {
+  if (e.target.closest('#upd-check')) return doUpdateCheck(false);
+  if (e.target.closest('#upd-dl')) return updInfo?.url && openExternal(updInfo.url);
+  if (e.target.closest('#acc-sync')) { await Sync.tick(); const st = $('#acc-st'); if (st) st.textContent = syncLabel(); return toast(Sync.status === 'ok' ? 'Synchronisé ✓' : syncLabel()); }
+  if (e.target.closest('#acc-out')) { if (confirm("Se déconnecter ? Les données de cet appareil seront effacées (elles restent sur ton compte).")) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
+  if (e.target.closest('#acc-setpw')) { const pw = $('#acc-pw').value; if (pw.length < 6) return toast('6 caractères minimum'); const p = get().profile; p.pwk = await derivePw(p.handle, pw); try { await api.register(p.handle, p.emoji, p.pwk); saveNow(); toast('Mot de passe défini ✓'); renderSettings(); } catch (er) { p.pwk = undefined; toast(er.message); } return; }
+  const bc = e.target.closest('[data-bgc]'); if (bc) { const k = bc.dataset.bgc, s = get(); s.settings.bg = s.settings.bg || {}; return colorPicker(s.settings.bg.colors?.[k] || bc.dataset.def, hex => { (s.settings.bg.colors ||= {})[k] = hex; $('.bgsw', bc).style.setProperty('--c', hex); applyBg(); saveNow(); }); }
+  if (e.target.closest('#bg-reset')) { get().settings.bg = {}; bgSave(); return renderSettings(); }
+  if (e.target.closest('[data-avatar]')) return changeAvatar();
+  if (e.target.closest('#s-cut')) return cutDone();
+  if (e.target.closest('#s-reset')) { if (confirm('Effacer toutes les données de cet appareil ?')) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
+  if (!e.target.closest('#s-ok')) return;
+  const s = get(), p = s.profile, h = $('#s-h').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  p.handle = h || p.handle; p.quickMode = $('#s-qm').value; p.quickTime = $('#s-qt').value || '17:00';
+  p.lastCut = $('#s-lc').value || null; p.nextCut = $('#s-nc').value || null; ui.cutAvg = null;
+  s.settings.shareProf = $('#s-sp').checked; s.settings.sharePerso = $('#s-spp').checked; s.settings.sound = $('#s-snd').checked; s.settings.notifs = $('#s-nt').checked; s.settings.apiUrl = $('#s-api').value.trim(); 
+  Sound.enabled = s.settings.sound; saveNow(); Sound.play('success'); toast('Réglages enregistrés ✓');
+  if (s.settings.notifs && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  await ensureAccount(); syncShare(); renderSettings();
+});
+
+// ---------- compte / rappels ----------
+async function ensureAccount() { const p = get().profile; if (!p.handle || !p.pwk) return; try { if (!p.token) { const r = await api.register(p.handle, p.emoji, p.pwk); if (r.token) { p.token = r.token; saveNow(); } } if (p.avatar && !p.avatarSynced) { await api.setAvatar(p.avatar); p.avatarSynced = true; saveNow(); } } catch { /* hors-ligne */ } }
+function reminderTime(dateStr) {
+  const p = get().profile;
+  if (p.quickMode === 'after-class') { const d = parse(dateStr); const ends = get().events.filter(e => e.cat === 'pro' && e.end && occursOn(e, d)).map(e => e.end).sort(); if (ends.length) return ends[ends.length - 1]; }
+  return p.quickTime || '17:00';
+}
+async function tick() {
+  const s = get(); if (!s.profile.onboarded) return;
+  const now = new Date(), today = iso(now), hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const due = s.notes.filter(n => n.date === today && n.quick && !s.notified['n' + n.id + today]);
+  if (due.length && hm >= reminderTime(today)) { due.forEach(n => s.notified['n' + n.id + today] = 1); notify('📝 À ne pas oublier', due.map(n => n.title || n.body.slice(0, 40)).join(' · ')); saveNow(); }
+  const ci = await cutInfo();
+  if (ci && today >= ci.remind && !s.notified['cut' + ci.remind]) { s.notified['cut' + ci.remind] = 1; notify('✂️ Coiffeur', `Ça fait un moment ! Délai moyen : ${ci.avg} jours.`); saveNow(); }
+}
+
+// ---------- première ouverture ----------
+const EMOJIS = ['🙂', '😎', '🦊', '🐸', '🐙', '🦄', '🐼', '🐱', '🌸', '⚡', '🔥', '🎧'];
+function loginFlow() {
+  openModal(`<h2>🔑 Se connecter</h2><p class="sub">Retrouve ton emploi du temps, tes notes et tes documents sur cet appareil.</p><br>
+    <div class="field"><label>Pseudo</label><input id="l-h" placeholder="ton pseudo" autocapitalize="off"></div><div class="field"><label>Mot de passe</label><input id="l-p" type="password" autocomplete="current-password"></div>
+    <div class="row"><button class="btn" id="l-ok">Se connecter</button><button class="btn ghost" id="l-no">Retour</button></div>`, sh => {
+    $('#l-no', sh).onclick = () => onboarding();
+    $('#l-ok', sh).onclick = async () => {
+      const h = $('#l-h', sh).value.trim().toLowerCase(), pw = $('#l-p', sh).value; if (!h || !pw) return toast('Remplis les deux champs');
+      try {
+        const pwk = await derivePw(h, pw), r = await api.login(h, pwk), s = get(), p = s.profile; Object.assign(p, { handle: h, token: r.token, pwk, emoji: r.emoji || p.emoji, avatar: r.avatar || p.avatar, avatarSynced: true });
+        const snap = await api.syncGet(); if (snap.data) Sync.apply(snap.data); else p.onboarded = true; s.syncT = snap.t || 0; s.pushedRev = s.rev; saveNow();
+        document.body.classList.remove('setup'); closeModal(); Sound.play('success'); toast('Connecté ✓ Tes données sont là'); go(isLand() ? 'home' : 'sched');
+      } catch (er) { toast(er.message || 'Connexion impossible'); }
+    };
+  }, { dismiss: false });
+}
+function onboarding() {
+  document.body.classList.add('setup');
+  const p = get().profile, d = { avatar: null, handle: p.handle, emoji: p.emoji, mode: 'after-class', time: '17:00', sex: null, last: '', next: '' };
+  const step1 = () => openModal(`<h2>👋 Bienvenue sur re-uuind</h2><p class="sub">Organise ta vie simplement, et ne rien oublier.</p><br>
+    <div class="field"><label>Choisis un pseudo</label><input id="o-h" value="${esc(d.handle)}" placeholder="ex : lea_42" maxlength="20" autocapitalize="off"></div>
+    <div class="field"><label>Mot de passe (pour retrouver ton compte sur un autre appareil)</label><input id="o-pw" type="password" autocomplete="new-password" placeholder="6 caractères minimum"></div>
+    <div class="field"><label>Ta photo (optionnel) ou un avatar</label><div class="row"><button class="ico" id="o-ph" style="font-size:22px" aria-label="Photo">${d.avatar ? `<img src="${d.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">` : '📷'}</button>${EMOJIS.map(e => `<button class="ico ${d.emoji === e ? 'on' : ''}" data-e="${e}" style="font-size:24px">${e}</button>`).join('')}</div></div><div class="row"><button class="btn" id="o-n">Continuer →</button><button class="btn ghost sm" id="o-login" type="button">J'ai déjà un compte</button></div>`, sh => {
+    $('#o-login', sh).onclick = loginFlow;
+    $('#o-ph', sh).onclick = async () => { const [f] = await pickImages(false); if (!f) return; try { d.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); $('#o-ph', sh).innerHTML = `<img src="${d.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`; Sound.play('pop'); } catch (er) { toast(er.message); } };
+    $$('[data-e]', sh).forEach(b => b.onclick = () => { d.emoji = b.dataset.e; $$('[data-e]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+    $('#o-n', sh).onclick = async () => {
+      const h = $('#o-h', sh).value.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''), pw = $('#o-pw', sh).value; if (h.length < 2) return toast('Pseudo : 2 caractères minimum (lettres, chiffres, _)'); if (pw.length < 6) return toast('Mot de passe : 6 caractères minimum');
+      d.handle = h; d.pwk = await derivePw(h, pw);
+      if (online()) { try { const r = await api.register(h, d.emoji, d.pwk); d.token = r.token; } catch (er) { if (/pris|409|déjà/i.test(er.message)) return toast("Ce pseudo est déjà pris. Si c'est ton compte, touche « J'ai déjà un compte »."); } }
+      step2();
+    };
+  }, { dismiss: false });
+  const step2 = () => openModal(`<h2>⚡ Tes notes rapides</h2><p class="sub">Quand veux-tu qu'on te les rappelle ?</p><br>
+    ${[['after-class', '🎒', 'Après les cours', "À la fin de ton dernier cours du jour"], ['home', '🏠', 'Quand je rentre chez moi', 'Tu choisis l\'heure'], ['time', '⏰', 'À une heure précise', 'Tous les jours à la même heure']].map(([k, i, t, sdesc]) => `<button class="opt ${d.mode === k ? 'on' : ''}" data-m="${k}"><big>${i}</big><span><b>${t}</b><br><small>${sdesc}</small></span></button>`).join('')}
+    <div class="field" id="o-tw" style="display:${d.mode === 'after-class' ? 'none' : 'flex'}"><label>Heure</label><input id="o-t" type="time" value="${d.time}"></div><button class="btn" id="o-n">Continuer →</button>`, sh => {
+    $$('[data-m]', sh).forEach(b => b.onclick = () => { d.mode = b.dataset.m; $$('[data-m]', sh).forEach(x => x.classList.toggle('on', x === b)); $('#o-tw', sh).style.display = d.mode === 'after-class' ? 'none' : 'flex'; });
+    $('#o-n', sh).onclick = () => { d.time = $('#o-t', sh).value || '17:00'; step3(); };
+  }, { dismiss: false });
+  const step3 = () => openModal(`<h2>✂️ Coiffeur</h2><p class="sub">Pour te rappeler au bon moment, selon la moyenne des gens comme toi.</p><br>
+    ${[['garçon', '👦'], ['fille', '👧']].map(([k, i]) => `<button class="opt ${d.sex === k ? 'on' : ''}" data-s="${k}"><big>${i}</big><b>${k === 'garçon' ? 'Un garçon' : 'Une fille'}</b></button>`).join('')}
+    <div class="field"><label>Dernière fois chez le coiffeur</label><input id="o-l" type="date" value="${d.last}" max="${iso(new Date())}"></div>
+    <div class="field"><label>Prochaine fois que tu veux y aller</label><input id="o-x" type="date" value="${d.next}"></div><button class="btn" id="o-n">Terminer ✓</button>`, sh => {
+    $$('[data-s]', sh).forEach(b => b.onclick = () => { d.sex = b.dataset.s; $$('[data-s]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+    $('#o-n', sh).onclick = async () => {
+      if (!d.sex) return toast('Choisis garçon ou fille'); d.last = $('#o-l', sh).value; d.next = $('#o-x', sh).value;
+      Object.assign(p, { pwk: d.pwk, token: d.token || p.token, avatar: d.avatar, avatarSynced: false, handle: d.handle, emoji: d.emoji, quickMode: d.mode, quickTime: d.time, sex: d.sex, lastCut: d.last || null, nextCut: d.next || null, onboarded: true });
+      saveNow(); await ensureAccount(); ui.cutAvg = null; const ci = await cutInfo(); document.body.classList.remove('setup'); closeModal(); Sound.play('success');
+      toast(ci ? `Je te rappellerai ~${ci.avg} jours après ton dernier passage ✂️` : 'Tout est prêt ✓'); go(isLand() ? 'home' : 'sched');
+    };
+  }, { dismiss: false });
+  step1();
+}
+
+
+// ---------- messages (façon Slack) : privés + salons, fichiers, envoi direct des gros fichiers ----------
+const P2P = makeP2P((to, data) => api.signalSend(to, data).catch(() => {}));
+let sigBoost = 0;
+function chat() { return get().chat; }
+const convTitle = c => c.startsWith('dm:') ? '@' + c.split(':').slice(1).find(x => x !== get().profile.handle) : '#' + c.slice(3);
+const convOf = c => (chat().convs[c] ||= { msgs: [], read: 0 });
+const lastT = c => { const m = chat().convs[c]?.msgs; return m?.length ? m[m.length - 1].t : 0; };
+function unreadOf(c) { const v = chat().convs[c]; return v ? v.msgs.filter(m => m.t > v.read && m.from !== get().profile.handle).length : 0; }
+function unreadTotal() { return Object.keys(chat().convs).reduce((n, c) => n + unreadOf(c), 0); }
+function socialBadge() { return !!get() && (pendingVotes() || unreadTotal() > 0); }
+const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
+const hhmm = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const fIcon = f => /pdf/.test(f.mime) ? '📕' : /image/.test(f.mime) ? '🖼' : /word|doc/.test(f.mime) ? '📘' : /zip|rar|7z/.test(f.mime) ? '🗜' : /video/.test(f.mime) ? '🎞' : '📄';
+let inboxBusy = false;
+async function pollInbox() {
+  const me = get().profile; if (!me.handle || inboxBusy || (online() && !me.token)) return; inboxBusy = true;
+  try {
+    const ch = chat(), r = await api.inbox(Math.max(0, ch.since - 2000), ch.channels); let fresh = 0, fromOthers = 0;
+    for (const m of r) { const v = convOf(m.conv); if (v.msgs.some(x => x.id === m.id)) continue; v.msgs.push(m); fresh++; if (m.from !== me.handle) fromOthers++; ch.since = Math.max(ch.since, m.t); }
+    if (fresh) {
+      Object.values(ch.convs).forEach(v => v.msgs.sort((x, y) => x.t - y.t));
+      if (ui.tab === 'social' && ui.sTab === 'msg' && ui.conv && !document.hidden) convOf(ui.conv).read = Date.now() + 1;
+      saveNow(); if (fromOthers) Sound.play('pop');
+      if (ui.tab === 'social' && ui.sTab === 'msg') renderChat(true); else { Ring.update(); if (ui.tab === 'home') renderHome(); }
+    }
+  } catch { /* hors-ligne */ } finally { inboxBusy = false; }
+}
+async function pollSignals() { try { for (const s of await api.signalPoll()) P2P.signal(s.from, s.data).catch(() => {}); } catch { /* */ } }
+let pollN = 0;
+setInterval(() => { pollN++; const open = ui.tab === 'social' && ui.sTab === 'msg' && !document.hidden; if (open ? pollN % 2 === 0 : pollN % 15 === 0) pollInbox(); if (online() && (P2P.offers.size || Date.now() < sigBoost)) pollSignals(); }, 3000);
+function msgHTML(m, i, arr) {
+  const me = get().profile.handle, mine = m.from === me, ch = m.conv.startsWith('ch:'), prev = arr[i - 1], day = new Date(m.t).toDateString(), sep = !prev || new Date(prev.t).toDateString() !== day ? `<div class="dsep">${fmtDate(iso(new Date(m.t)))}</div>` : '';
+  const file = m.file ? `<div class="fcard" data-mid="${m.id}"><span class="fi">${fIcon(m.file)}</span><div class="fm"><b>${esc(m.file.name)}</b><small>${fmtSize(m.file.size || 0)}${m.file.p2p ? ' · 📡 envoi direct' : ''}</small></div>${mine && m.file.p2p ? '<small>Garde l\'app ouverte</small>' : `<button class="btn sm" data-getfile>⬇ Ouvrir</button><button class="btn ghost sm" data-savedoc title="Ajouter à mes documents">➕</button>`}</div>` : '';
+  const text = m.text ? `<div class="mt">${esc(m.text)}</div>` : '';
+  if (ch) return sep + `<div class="mrow"><div class="mav">${esc((m.from[0] || '?').toUpperCase())}</div><div class="mb"><div class="mh"><b>@${esc(m.from)}</b><small>${hhmm(m.t)}</small></div>${text}${file}</div></div>`;
+  return sep + `<div class="bub ${mine ? 'mine' : 'theirs'}">${text}${file}<small>${hhmm(m.t)}</small></div>`;
+}
+function renderChat(soft) {
+  const P = $('#p-social'), me = get().profile, land = isLand(), conv = ui.conv && chat().convs[ui.conv] ? ui.conv : (land ? ui.conv : null);
+  const keep = soft && $('#c-t') ? $('#c-t').value : ui.draft || ''; const oldScroll = $('#msgs'); const atBottom = !oldScroll || oldScroll.scrollHeight - oldScroll.scrollTop - oldScroll.clientHeight < 80;
+  const convs = Object.keys(chat().convs).sort((a, b) => lastT(b) - lastT(a));
+  const list = `<div class="clist"><div class="row"><button class="btn sm" data-newconv>＋ Nouvelle discussion</button></div>${convs.map(c => { const v = chat().convs[c], l = v.msgs[v.msgs.length - 1], u = unreadOf(c); return `<button class="crow ${c === ui.conv ? 'on' : ''}" data-conv="${c}"><div class="cav">${c.startsWith('ch:') ? '#' : esc((convTitle(c)[1] || '?').toUpperCase())}</div><div class="cm"><b>${esc(convTitle(c))}</b><small>${l ? esc(l.file ? '📎 ' + l.file.name : l.text).slice(0, 40) : 'Aucun message'}</small></div>${u ? `<span class="ub">${u}</span>` : ''}</button>`; }).join('') || '<div class="empty"><big>💬</big>Aucune discussion.<br>Touche « Nouvelle discussion » pour écrire à quelqu\'un ou rejoindre un salon.</div>'}</div>`;
+  let thread = '<div class="thread"><div class="empty"><big>💬</big>Choisis une discussion</div></div>';
+  if (ui.conv) { const v = convOf(ui.conv); thread = `<div class="thread"><div class="thead">${land ? '' : '<button class="btn ghost sm" data-cback>‹</button>'}<b>${esc(convTitle(ui.conv))}</b>${ui.conv.startsWith('ch:') ? '<span class="chip">salon</span>' : ''}</div><div class="msgs" id="msgs">${v.msgs.map(msgHTML).join('') || '<div class="empty">Écris le premier message 👋</div>'}</div><div class="comp"><button class="sbtn" data-attach aria-label="Joindre un fichier">📎</button><textarea id="c-t" rows="1" placeholder="Écrire un message…">${esc(keep)}</textarea><button class="btn sm" data-send>Envoyer</button></div></div>`; }
+  P.innerHTML = topbar('Social', pills(SOC_TABS, 'msg', 'st')) + `<div class="glass panel chat ${ui.conv ? 'inconv' : ''}">${(land || !ui.conv) ? list : ''}${(land || ui.conv) ? thread : ''}</div>`;
+  const ms = $('#msgs'); if (ms && (atBottom || !soft)) ms.scrollTop = ms.scrollHeight;
+  if (ui.conv) { const v = convOf(ui.conv); if (v.read < lastT(ui.conv)) { v.read = lastT(ui.conv); saveNow(); } }
+  const ct = $('#c-t'); if (ct) { ct.oninput = () => { ui.draft = ct.value; ct.style.height = 'auto'; ct.style.height = Math.min(120, ct.scrollHeight) + 'px'; }; ct.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); } }; if (!soft) ct.focus?.(); }
+}
+async function sendMsg(text, file) { try { await api.send(ui.conv, text, file); } catch (er) { toast('Envoi impossible : ' + er.message); return false; } await pollInbox(); return true; }
+async function sendText() { const ct = $('#c-t'), t = (ct?.value || '').trim(); if (!t || !ui.conv) return; ct.value = ''; ui.draft = ''; Sound.play('swoosh'); if (!(await sendMsg(t))) { ct.value = t; ui.draft = t; } }
+async function attachFile() {
+  if (!ui.conv) return; const i = Object.assign(document.createElement('input'), { type: 'file' });
+  i.onchange = async () => {
+    const f = i.files[0]; if (!f) return; const mime = f.type || '';
+    try {
+      if (f.size <= CLOUD_MAX) { toast('Envoi du fichier…'); const id = await uploadFile(f, { onProgress: p => toast(`Envoi ${Math.round(p * 100)} %`) }); await sendMsg('', { id, name: f.name, size: f.size, mime, p2p: false }); Sound.play('success'); }
+      else { if (!online()) return toast('Les gros fichiers demandent le serveur en ligne'); const id = crypto.randomUUID(); P2P.offer(id, f); await sendMsg('', { id, name: f.name, size: f.size, mime, p2p: true }); toast('📡 Gros fichier : il sera transféré en direct. Garde l\'app ouverte !'); }
+    } catch (er) { toast('Fichier non envoyé : ' + er.message); }
+  };
+  i.click();
+}
+function showBlob(b, name) { const u = URL.createObjectURL(b); const a = Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }); if (!/pdf|image/.test(b.type)) a.download = name || 'fichier'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+async function fetchMsgFile(m) {
+  if (m.file.p2p) { if (m.from === get().profile.handle) { toast('C\'est ton envoi : il part quand l\'ami le demande.'); return null; } sigBoost = Date.now() + 120000; toast('📡 Connexion directe…'); const r = await P2P.request(m.from, m.file.id, p => toast(`Réception ${Math.round(p * 100)} %`)); return r.blob; }
+  toast('Téléchargement…'); return (await downloadFile(m.file.id, p => toast(`Téléchargement ${Math.round(p * 100)} %`))).blob;
+}
+function chatClick(t) {
+  const nc = t.closest('[data-newconv]'); if (nc) { newConvSheet(); return true; }
+  const c = t.closest('[data-conv]'); if (c) { ui.conv = c.dataset.conv; ui.draft = ''; Sound.play('swoosh'); renderChat(); return true; }
+  if (t.closest('[data-cback]')) { ui.conv = null; renderChat(); return true; }
+  if (t.closest('[data-send]')) { sendText(); return true; }
+  if (t.closest('[data-attach]')) { attachFile(); return true; }
+  const g = t.closest('[data-getfile],[data-savedoc]'); if (g) {
+    const m = chat().convs[ui.conv]?.msgs.find(x => x.id === g.closest('[data-mid]').dataset.mid); if (!m) return true; const save2 = g.hasAttribute('data-savedoc');
+    fetchMsgFile(m).then(async b => { if (!b) return; if (save2) { const id = uid(); await S.putBlob(id, b); get().docs.push({ id, name: m.file.name, type: m.file.mime || '', size: m.file.size, tag: 'Document', added: Date.now() }); save(); Sound.play('success'); toast('➕ Ajouté à tes documents'); } else { showBlob(b, m.file.name); toast('✓ Fichier reçu'); } }).catch(er => toast(er.message));
+    return true;
+  }
+  return false;
+}
+async function newConvSheet() {
+  let users = []; try { users = await api.users(); } catch { /* */ } const me = get().profile.handle;
+  openModal(`<h2>💬 Nouvelle discussion</h2><div class="sub" style="margin:6px 0 10px">Écrire à quelqu'un</div><div class="ulist">${users.filter(u => u.handle !== me).map(u => `<button class="crow" data-dm="${esc(u.handle)}"><div class="cav">${esc(u.emoji || '🙂')}</div><div class="cm"><b>@${esc(u.handle)}</b><small>${lastSeen(u)}</small></div></button>`).join('') || '<div class="sub">Personne d\'autre pour l\'instant.</div>'}</div>
+    <div class="sub" style="margin:14px 0 6px">Ou rejoindre / créer un salon (comme #classe)</div><div class="row"><input id="ch-n" placeholder="ex : classe_but1" style="flex:1" autocapitalize="off"><button class="btn sm" id="ch-go">Rejoindre</button></div>`, sh => {
+    $$('[data-dm]', sh).forEach(b => b.onclick = () => { const o = b.dataset.dm, conv = ['dm', ...[me, o].sort()].join(':'); convOf(conv); ui.conv = conv; saveNow(); closeModal(); renderChat(); });
+    $('#ch-go', sh).onclick = () => { const n = $('#ch-n', sh).value.trim().toLowerCase().replace(/^#/, '').replace(/[^a-z0-9_-]/g, ''); if (n.length < 2) return toast('Nom de salon : 2 caractères minimum'); const ch = chat(); if (!ch.channels.includes(n)) ch.channels.push(n); ui.conv = 'ch:' + n; convOf(ui.conv); saveNow(); closeModal(); renderChat(); pollInbox(); };
+  });
+}
+
+// ---------- recherche globale ----------
+function nextDateOf(ev) { const t0 = new Date(); t0.setHours(0, 0, 0, 0); for (let i = 0; i < 400; i++) { const d = addDays(t0, i); if (occursOn(ev, d)) return d; } return ev.date ? parse(ev.date) : null; }
+function openSearch() {
+  openModal(`<div class="srch"><input id="q-in" placeholder="Rechercher un cours, une note, un document, quelqu'un, un message…" autocomplete="off"></div><div id="q-res" class="qres"></div>`, sh => {
+    const inp = $('#q-in', sh), res = $('#q-res', sh);
+    const run = async () => {
+      const q = inp.value.trim().toLowerCase(); if (!q) { res.innerHTML = '<div class="sub" style="padding:12px">Tape pour chercher dans tout ce que tu as sur l\'app.</div>'; return; }
+      const s = get(), has = x => String(x || '').toLowerCase().includes(q), out = [];
+      s.events.filter(e => has(e.title) || has(e.note) || has(e.need)).slice(0, 8).forEach(e => { const d = nextDateOf(e); out.push(['📅', e.title, d ? fmtDate(iso(d)) : '', () => { if (d) { ui.weekOff = Math.round((mondayOf(d) - mondayOf(new Date())) / (7 * 864e5)); ui.selDay = (d.getDay() + 6) % 7; } ui.cat = e.cat === 'sport' ? 'perso' : e.cat === 'quick' ? 'perso' : e.cat; go('sched'); }]); });
+      s.notes.filter(n => has(n.title) || has(n.body)).slice(0, 8).forEach(n => out.push([n.mode === 'note' ? '⚡' : '📝', n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Note', (n.body || '').slice(0, 50), () => { go('notes'); openNote(n.id); }]));
+      s.docs.filter(d => has(d.name) || has(d.tag)).slice(0, 6).forEach(d => out.push([docIcon(d), d.name, d.tag || 'Document', () => { ui.nMode = 'long'; go('notes'); docSheet(d.id); }]));
+      Object.entries(chat().convs).forEach(([c, v]) => { const hit = v.msgs.filter(m => has(m.text) || has(m.file?.name)).slice(-2); if (hit.length || has(convTitle(c))) out.push(['💬', convTitle(c), hit.length ? esc(hit[hit.length - 1].text || hit[hit.length - 1].file.name).slice(0, 50) : '', () => { ui.sTab = 'msg'; ui.conv = c; go('social'); }]); });
+      try { (await api.users()).filter(u => has(u.handle) && u.handle !== s.profile.handle).slice(0, 4).forEach(u => out.push(['👤', '@' + u.handle, lastSeen(u), () => { go('social'); userSheet(u.handle); }])); } catch { /* */ }
+      window.__qres = out; res.innerHTML = out.map((o, i) => `<button class="qr" data-qi="${i}"><span>${o[0]}</span><div><b>${esc(o[1])}</b><small>${o[2] && String(o[2]).includes('&') ? o[2] : esc(o[2])}</small></div></button>`).join('') || '<div class="sub" style="padding:12px">Aucun résultat.</div>';
+    };
+    inp.oninput = run; run(); setTimeout(() => inp.focus(), 60);
+    res.onclick = e => { const b = e.target.closest('[data-qi]'); if (b) { const f = window.__qres[+b.dataset.qi][3]; closeModal(); f(); } };
+    inp.onkeydown = e => { if (e.key === 'Enter') { const b = $('[data-qi]', res); if (b) b.click(); } };
+  });
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-search]')) openSearch(); });
+document.addEventListener('keydown', e => { if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))) { e.preventDefault(); if (get().profile.onboarded && !modalEl.classList.contains('on')) openSearch(); } });
+
+// ---------- widgets (dans l'app) ----------
+function widgetsHTML() {
+  const s = get(), now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), cur = hhmm(now.getTime()).padStart(5, '0');
+  let nxt = null, ev = null;
+  for (let i = 0; i < 8 && !nxt; i++) { const d = addDays(today, i), l = s.events.filter(e => e.cat !== 'sport' && e.kind !== 'eval' && e.start && occursOn(e, d) && (i > 0 || e.start > cur)).sort((x, y) => x.start.localeCompare(y.start)); if (l.length) nxt = { e: l[0], i }; }
+  for (let i = 0; i < 120 && !ev; i++) { const d = addDays(today, i), l = s.events.filter(e => e.kind === 'eval' && occursOn(e, d)); if (l.length) ev = { e: l[0], i }; }
+  const w = s.sport.water[iso(today)] || 0, wt = waterTarget(), un = unreadTotal(), q = s.notes.filter(n => n.quick && n.date === iso(today)).length;
+  const rel = i => i === 0 ? "aujourd'hui" : i === 1 ? 'demain' : `dans ${i} j`;
+  return `<div class="widgets">
+    <div class="wg" data-wg="sched"><small>Prochain cours</small>${nxt ? `<b>${esc(nxt.e.title)}</b><span>${rel(nxt.i)} · ${esc(nxt.e.start)}</span>` : '<b>—</b><span>Rien de prévu</span>'}</div>
+    <div class="wg red" data-wg="sched"><small>Prochaine évaluation</small>${ev ? `<b>${esc(ev.e.title)}</b><span>${ev.i === 0 ? "C'est aujourd'hui !" : 'J-' + ev.i}</span>` : '<b>—</b><span>Aucune</span>'}</div>
+    <div class="wg green" data-wg="sport"><small>Eau</small><b>${(w / 1000).toFixed(1)} / ${(wt / 1000).toFixed(1)} L</b><i class="wbar"><u style="width:${Math.min(100, Math.round(w / wt * 100))}%"></u></i></div>
+    <div class="wg blue" data-wg="msg"><small>Messages</small><b>${un || 'Aucun'}</b><span>${un ? 'non lu' + (un > 1 ? 's' : '') : 'à jour'}${q ? ` · ⚡ ${q} note${q > 1 ? 's' : ''} rapide${q > 1 ? 's' : ''}` : ''}</span></div></div>`;
+}
+document.addEventListener('click', e => { const w = e.target.closest('[data-wg]'); if (!w) return; const k = w.dataset.wg; if (k === 'msg') { ui.sTab = 'msg'; go('social'); } else go(k); });
+
+// ---------- partage vers l'app (note depuis un texte reçu) ----------
+window.__shareIn = (text, title) => { const n = { id: uid(), mode: 'text', title: title || 'Partagé', body: text || '', created: Date.now(), quick: false }; get().notes.push(n); save(); go('notes'); openNote(n.id); toast('Note créée depuis le partage ✓'); };
+
+// ---------- compte & mises à jour (Réglages) ----------
+function openExternal(url) { const o = window.__TAURI__?.opener; if (o?.openUrl) o.openUrl(url).catch(() => window.open(url, '_blank')); else window.open(url, '_blank'); }
+const syncLabel = () => ({ idle: 'en attente', sync: 'synchronisation…', ok: '✓ à jour', err: '⚠ ' + Sync.error })[Sync.status];
+function accountHTML(s) {
+  const p = s.profile; return `<h3>Compte</h3><div class="box" style="margin-bottom:12px"><div class="mrow"><span>Connecté en tant que</span><b>@${esc(p.handle)}</b></div><div class="mrow"><span>Synchro entre appareils</span><b id="acc-st">${online() ? syncLabel() : 'serveur non configuré'}</b></div>
+  ${p.pwk ? '' : `<div class="field" style="margin-top:10px"><label>Protège ton compte avec un mot de passe</label><input id="acc-pw" type="password" placeholder="6 caractères minimum"><button class="btn sm" id="acc-setpw" style="margin-top:8px;align-self:flex-start">Définir</button></div>`}
+  <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="acc-sync">↻ Synchroniser maintenant</button><button class="btn ghost sm" id="acc-out">Se déconnecter</button></div><p class="sub" style="margin-top:8px">Sur un autre appareil : « J'ai déjà un compte » au premier lancement. Notes, emploi du temps, documents (≤ 25 Mo) et sport suivent.</p></div>`;
+}
+function updateHTML() { return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version installée</span><b>${esc(CONFIG.VERSION)}</b></div>${CONFIG.REPO ? '' : `<div class="field" style="margin-top:8px"><label>Dépôt GitHub des versions (ex : pseudo/re-uuind)</label><input id="upd-repo" value="${esc(get().settings.repo || '')}" placeholder="pseudo/re-uuind"></div>`}<div id="upd-res" class="sub" style="margin:8px 0"></div><button class="btn sm" id="upd-check">🔄 Vérifier les mises à jour</button></div><br>`; }
+let updInfo = null;
+async function doUpdateCheck(silent) {
+  const r = $('#upd-res'), repoIn = $('#upd-repo'); if (repoIn) { get().settings.repo = repoIn.value.trim(); saveNow(); }
+  if (r) r.textContent = 'Recherche…';
+  try {
+    updInfo = await checkUpdate();
+    if (updInfo.none) { if (r) r.textContent = "Aucune version publiée pour l'instant."; return; }
+    if (updInfo.newer) { if (r) r.innerHTML = `⬆ <b>Version ${esc(updInfo.latest)}</b> disponible.<br><button class="btn sm" id="upd-dl" style="margin-top:8px">⬇ Télécharger et installer</button>`; if (silent) toast(`⬆ Mise à jour ${updInfo.latest} disponible (Réglages)`); }
+    else if (r) r.textContent = '✓ Tu as la dernière version.';
+  } catch (er) { if (r) r.textContent = er.message; }
+}
+
+// ---------- démarrage ----------
+(async function init() {
+  S.load(); Sound.enabled = get().settings.sound; Sound.init(); applyBg();
+  go(isLand() && get().profile.onboarded ? 'home' : 'sched');
+  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); }
+  tick(); setInterval(tick, 30000);
+  Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
+  { const last = +localStorage.getItem('re-uuind:updchk') || 0; if ((CONFIG.REPO || get().settings.repo) && Date.now() - last > 864e5) { localStorage.setItem('re-uuind:updchk', Date.now()); setTimeout(() => doUpdateCheck(true), 4000); } }
+  const beat = () => { if (!document.hidden && online() && get().profile.token) api.ping().catch(() => {}); }; beat(); setInterval(beat, 60000); document.addEventListener('visibilitychange', beat);
+  if ('Notification' in window && Notification.permission === 'default' && get().profile.onboarded) { /* demandé dans Réglages */ }
+  window.addEventListener('beforeunload', saveNow);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  window.__reuuind = { ui, go, get }; // debug
+})();
