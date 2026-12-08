@@ -55,6 +55,7 @@ const mock = {
   async fileChunkGet(id, i) { return { d: await getBlob(`mf:${id}:${i}`) }; },
   async send(conv, text, file) {
     const db = mockDb(), me = get().profile.handle, m = { id: uid(), conv, from: me, t: Date.now(), text: text || '', file: file || null };
+    if (conv.startsWith('dm:')) { const o = conv.split(':').slice(1).find(x => x !== me); if (db.users[o] && !db.users[o].followers.includes(me)) throw new Error('Suis cette personne pour lui écrire'); }
     (db.msgs ||= []).push(m); if (file) (db.files ||= {})[file.id] ||= { name: file.name, size: file.size, mime: file.mime, n: Math.ceil(file.size / 524288) }; sv(db);
     const other = conv.startsWith('dm:') ? conv.split(':').slice(1).find(x => x !== me) : null;
     if (other && db.users[other] && ['lea', 'noah', 'ines'].includes(other)) setTimeout(() => { const d2 = mockDb(); d2.msgs.push({ id: uid(), conv, from: other, t: Date.now(), text: ['👍', 'Ok merci !', 'Haha oui', 'Je regarde ça ce soir 📚'][Math.floor(Math.random() * 4)], file: null }); sv(d2); }, 1400);
@@ -62,7 +63,7 @@ const mock = {
   },
   async inbox(since, ch) { const me = get().profile.handle, c = new Set((ch || []).map(x => 'ch:' + x)); return (mockDb().msgs || []).filter(m => m.t >= since && (m.conv.startsWith('dm:') ? m.conv.split(':').slice(1).includes(me) : c.has(m.conv))); },
   async signalSend() { return {}; }, async signalPoll() { return []; },
-  async feed() { const db = mockDb(); return wait(db.posts.filter(p => p.t > Date.now() - 48 * 3600e3).sort((a, b) => b.t - a.t).map(p => ({ ...p, author: pub(db.users[p.user]), liked: !!db.likes[p.id], likes: p.likes + (db.likes[p.id] ? 1 : 0) }))); },
+  async feed() { const db = mockDb(), me = get().profile.handle; return wait(db.posts.filter(p => p.t > Date.now() - 48 * 3600e3 && (p.user === me || db.users[p.user]?.followers.includes(me))).sort((a, b) => b.t - a.t).map(p => ({ ...p, author: pub(db.users[p.user]), liked: !!db.likes[p.id], likes: p.likes + (db.likes[p.id] ? 1 : 0) }))); },
   async users() { const db = mockDb(); return wait(Object.values(db.users).map(pub)); },
   async user(h) { const db = mockDb(); const u = db.users[h]; return wait({ ...pub(u), posts: db.posts.filter(p => p.user === h), canCopy: !!u.share && h !== get().profile.handle, followed: u.followers.includes(get().profile.handle) }); },
   async follow(h) { const db = mockDb(), me = get().profile.handle, u = db.users[h]; const i = u.followers.indexOf(me); i < 0 ? u.followers.push(me) : u.followers.splice(i, 1); sv(db); return wait({ followed: i < 0 }); },
@@ -78,7 +79,7 @@ const mock = {
   async haircutLog(sex, days) { const db = mockDb(); (db.stats[sex] ||= []).push(days); sv(db); return wait({}); },
 };
 const seenOf = u => u.seen === 1 ? Date.now() : u.seen > 1 ? u.seen : u.seen < 0 ? Date.now() + u.seen : 0; // démo : lea toujours en ligne
-const pub = u => ({ seen: seenOf(u), handle: u.handle, emoji: u.emoji, avatar: u.avatar, color: u.color, share: u.share, followers: u.followers.length });
+const pub = u => { const me = get().profile.handle, f = u.followers.includes(me); return { seen: f || u.handle === me ? seenOf(u) : 0, followed: f, handle: u.handle, emoji: u.emoji, avatar: u.avatar, color: u.color, share: u.share, followers: u.followers.length }; };
 
 const real = {
   register: (handle, emoji, pw) => http('/register', 'POST', { handle, emoji, pw }),
