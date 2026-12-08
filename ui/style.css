@@ -334,3 +334,8 @@ body .ev.k-event{background:linear-gradient(180deg,rgba(255,206,84,.6),rgba(214,
 body .ev.k-linked{background:linear-gradient(180deg,rgba(84,160,255,.62),rgba(50,100,220,.45))!important;border-color:rgba(170,208,255,.85)}
 .ev .chip{background:rgba(0,0,0,.22)}
 @media (max-width:560px){.hs{display:none}}
+
+/* v7 : barre du bas a sa taille d'origine, nom decolle du bord */
+@media (orientation:portrait){#rail{height:104px}}
+#rcv{top:-84px;height:calc(100% + 84px)}
+#rlabel{bottom:15px!important}
