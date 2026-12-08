@@ -27,6 +27,7 @@ const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], t
 // ---------- utilitaires UI ----------
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('android');
 const modalEl = $('#modal'), sheet = $('#sheet');
 function openModal(html, mount, { dismiss = true } = {}) {
   sheet.innerHTML = html; modalEl.classList.add('on'); modalEl.dataset.dismiss = dismiss ? '1' : '';
@@ -84,8 +85,8 @@ const Ring = (() => {
     const sq = Math.min(0.22, Math.abs(v) * 0.00024), items = [];
     TABS.forEach(([k], i) => {
       const th = (i * STEP + angle) * RAD, sn = Math.sin(th), cs = Math.cos(th), d = (cs + 1) / 2, back = Math.max(0, -cs), s = st[i];
-      const fx = launchFx(s.launch), base = 66 * (0.46 + 0.62 * d) * (1 + 0.28 * s.press), size = base * fx.s;
-      const x = W / 2 + Rx * sn * (1 + 0.5 * back), y = PAD + H * 0.43 - 9 * (1 - d) + fx.dy * base;
+      const fx = launchFx(s.launch), base = Math.min(66, H * 0.5) * (0.46 + 0.62 * d) * (1 + 0.28 * s.press), size = base * fx.s;
+      const x = W / 2 + Rx * sn * (1 + 0.5 * back), y = PAD + H * 0.4 - 7 * (1 - d) + fx.dy * base;
       pos[i] = { x, y: y - fx.dy * base, size: base, d };
       items.push({ i, d, icon: k, tint: TINT[k], x, y, size, lift: -fx.dy, rx: 11 * RAD, ry: -sn * 32 * RAD + fx.spin, alpha: (0.3 + 0.7 * Math.pow(d, 0.9)) * fx.a, glow: (ui.tab === k ? 1 : 0) + s.press * 0.6 + fx.glow, sq: [(1 + sq) * fx.sq[0], (1 - sq * 0.7) * fx.sq[1]] });
     });
@@ -157,8 +158,8 @@ function go(tab, origin) {
   if (tab !== ui.tab) Sound.play('swoosh');
   ui.tab = tab; document.body.dataset.tab = tab === 'home' ? ui.homeFocus : tab;
   $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + tab));
-  const pg = $('#p-' + tab); pg.classList.remove('fromcube');
-  if (origin) { const r = pg.getBoundingClientRect(); pg.style.setProperty('--ox', origin.x - r.left + 'px'); pg.style.setProperty('--oy', origin.y - r.top + 'px'); void pg.offsetWidth; pg.classList.add('fromcube'); pg.addEventListener('animationend', () => pg.classList.remove('fromcube'), { once: true }); }
+  const pg = $('#p-' + tab); $$('.page').forEach(p => p.classList.remove('settled')); pg.classList.remove('fromcube');
+  if (origin) { const r = pg.getBoundingClientRect(); pg.style.setProperty('--ox', origin.x - r.left + 'px'); pg.style.setProperty('--oy', origin.y - r.top + 'px'); void pg.offsetWidth; pg.classList.add('fromcube'); pg.addEventListener('animationend', () => { pg.classList.add('settled'); pg.classList.remove('fromcube'); }, { once: true }); }
   renderRail(); updateHB(); render();
 }
 function render() { ({ sport: renderSport, home: renderHome, sched: renderSched, notes: renderNotes, social: renderSocial, settings: renderSettings })[ui.tab](); }
@@ -397,17 +398,43 @@ function eventSheet(id, dateStr) {
   openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${ev.source ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
   <div class="lnks">${(ev.links || []).map(l => linkables().find(x => x.id === l.id)).filter(Boolean).map(x => `<button class="lnk" data-open="${x.k}:${x.id}">${x.icon} ${esc(x.title)} <span>›</span></button>`).join('')}<button class="lnk add" id="e-newnote">＋ Nouvelle note pour ce cours</button></div><br>
   ${p ? pollHTML(p) : `<div class="field"><label>Poser une question à ceux qui ont ce cours</label><input id="q-t" placeholder="On a besoin des EPI ?"><button class="btn sm" id="q-go" style="margin-top:8px;align-self:flex-start">🗳 Lancer le vote</button></div>`}
-  <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button><button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
+  <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-copy">📋 Copier</button><button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button><button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
     $('#e-x', sh).onclick = closeModal;
     $$('[data-open]', sh).forEach(b => b.onclick = () => { const [k, i] = b.dataset.open.split(':'); closeModal(); if (k === 'note') { go('notes'); openNote(i); } else openBlob(i, s.docs.find(d => d.id === i)?.name); });
     $('#e-newnote', sh).onclick = () => { const n = { id: uid(), mode: 'text', title: `${ev.title} — ${fmtDate(dateStr)}`, body: '', date: dateStr, quick: false, created: Date.now() }; s.notes.push(n); (ev.links ||= []).push({ k: 'note', id: n.id }); save(); closeModal(); go('notes'); openNote(n.id); };
     $('#e-edit', sh).onclick = () => eventForm(ev);
+    $('#e-copy', sh).onclick = () => copySheet(ev, dateStr);
     $('#e-del', sh).onclick = () => { s.events = s.events.filter(x => x.id !== id); save(); closeModal(); renderSched(); syncShare(); };
     const go = $('#q-go', sh); if (go) go.onclick = async () => {
       const q = $('#q-t', sh).value.trim(); if (!q) return toast('Écris ta question');
       try { await api.createPoll(group, ev.title, q); await loadPolls(); Sound.play('success'); closeModal(); renderSched(); } catch (er) { toast('Impossible : ' + er.message); }
     };
     bindVotes(sh);
+  });
+}
+// copier un cours vers une ou plusieurs dates précises
+function copySheet(ev, dateStr) {
+  const picked = new Set(); let m0 = parse(dateStr || ev.date); m0 = new Date(m0.getFullYear(), m0.getMonth(), 1);
+  const cal = () => {
+    const first = (m0.getDay() + 6) % 7, n = new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate(), today = iso(new Date());
+    let h = '<div class="cpcal">' + ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<b>${x}</b>`).join('') + '<i></i>'.repeat(first);
+    for (let d = 1; d <= n; d++) { const k = iso(new Date(m0.getFullYear(), m0.getMonth(), d)); h += `<button type="button" data-cd="${k}" class="${picked.has(k) ? 'on' : ''} ${k === today ? 'today' : ''} ${occursOn(ev, parse(k)) ? 'has' : ''}">${d}</button>`; }
+    return h + '</div>';
+  };
+  openModal(`<h2>📋 Copier « ${esc(ev.title)} »</h2><p class="sub">Touche les jours où tu veux ce cours (${ev.start || ''}${ev.end ? ' – ' + ev.end : ''}). Les jours avec un point l'ont déjà.</p>
+  <div class="row" style="justify-content:space-between;margin:10px 0"><button class="btn ghost sm" id="cp-p">‹</button><b id="cp-m"></b><button class="btn ghost sm" id="cp-n">›</button></div><div id="cp-c"></div>
+  <div class="row" style="margin-top:14px"><button class="btn" id="cp-ok">Copier</button><button class="btn ghost" id="cp-x">Annuler</button></div>`, sh => {
+    const draw = () => { $('#cp-m', sh).textContent = MONTHS[m0.getMonth()] + ' ' + m0.getFullYear(); $('#cp-c', sh).innerHTML = cal(); $('#cp-ok', sh).textContent = picked.size ? `Copier sur ${picked.size} jour${picked.size > 1 ? 's' : ''}` : 'Choisis des jours'; };
+    $('#cp-p', sh).onclick = () => { m0 = new Date(m0.getFullYear(), m0.getMonth() - 1, 1); draw(); };
+    $('#cp-n', sh).onclick = () => { m0 = new Date(m0.getFullYear(), m0.getMonth() + 1, 1); draw(); };
+    $('#cp-c', sh).onclick = e => { const b = e.target.closest('[data-cd]'); if (!b) return; const k = b.dataset.cd; picked.has(k) ? picked.delete(k) : picked.add(k); Sound.play('tap'); draw(); };
+    $('#cp-x', sh).onclick = closeModal;
+    $('#cp-ok', sh).onclick = () => {
+      if (!picked.size) return toast('Touche au moins un jour');
+      const { id, virtual, ...rest } = ev; picked.forEach(k => get().events.push({ ...rest, id: uid(), date: k, repeat: 'none', links: [...(ev.links || [])] }));
+      save(); Sound.play('success'); toast(`Copié sur ${picked.size} jour${picked.size > 1 ? 's' : ''} ✓`); closeModal(); renderSched(); syncShare();
+    };
+    draw();
   });
 }
 async function syncShare() { if (!get().profile.handle) return; try { await api.setShare(get().settings.shareProf, get().events.filter(e => e.cat === 'pro' && !e.source)); } catch { /* hors-ligne */ } }
@@ -783,6 +810,8 @@ function applyBg() {
   const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };
   css += `#bg{background:${bgs[sty] || bgs.glow}}`;
   if (pat === 'none') css += '#bg::before{display:none}'; else { const [, svg, n] = BG_PAT[pat]; css += `#bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='${n}' height='${n}'>${svg.replace(/</g, '%3C').replace(/>/g, '%3E')}</svg>")}`; }
+  BG_APPS.forEach(([k, , d]) => { const h = (col[k] || d).replace('#', ''); TINT[k] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); });
+  try { Ring.draw(); } catch { /* pas encore prêt */ } try { if (ui.tab === 'home') renderHome(); } catch { /* */ }
   let el = document.getElementById('bgstyle'); if (!el) { el = document.createElement('style'); el.id = 'bgstyle'; document.head.appendChild(el); } el.textContent = css;
 }
 function bgSettingsHTML(s) {
@@ -987,7 +1016,7 @@ function chatClick(t) {
 }
 async function newConvSheet() {
   let users = []; try { users = await api.users(); } catch { /* */ } const me = get().profile.handle;
-  openModal(`<h2>💬 Nouvelle discussion</h2><div class="sub" style="margin:6px 0 10px">Écrire à quelqu'un</div><div class="ulist">${users.filter(u => u.handle !== me).map(u => `<button class="crow" data-dm="${esc(u.handle)}"><div class="cav">${esc(u.emoji || '🙂')}</div><div class="cm"><b>@${esc(u.handle)}</b><small>${lastSeen(u)}</small></div></button>`).join('') || '<div class="sub">Personne d\'autre pour l\'instant.</div>'}</div>
+  openModal(`<h2>💬 Nouvelle discussion</h2><div class="sub" style="margin:6px 0 10px">Écrire à quelqu'un</div><div class="ulist">${users.filter(u => u.handle !== me && u.followed).map(u => `<button class="crow" data-dm="${esc(u.handle)}"><div class="cav">${esc(u.emoji || '🙂')}</div><div class="cm"><b>@${esc(u.handle)}</b><small>${lastSeen(u)}</small></div></button>`).join('') || '<div class="sub">Tu ne suis encore personne. Abonne-toi à quelqu\'un dans Social → Personnes pour pouvoir lui écrire.</div>'}</div>
     <div class="sub" style="margin:14px 0 6px">Ou rejoindre / créer un salon (comme #classe)</div><div class="row"><input id="ch-n" placeholder="ex : classe_but1" style="flex:1" autocapitalize="off"><button class="btn sm" id="ch-go">Rejoindre</button></div>`, sh => {
     $$('[data-dm]', sh).forEach(b => b.onclick = () => { const o = b.dataset.dm, conv = ['dm', ...[me, o].sort()].join(':'); convOf(conv); ui.conv = conv; saveNow(); closeModal(); renderChat(); });
     $('#ch-go', sh).onclick = () => { const n = $('#ch-n', sh).value.trim().toLowerCase().replace(/^#/, '').replace(/[^a-z0-9_-]/g, ''); if (n.length < 2) return toast('Nom de salon : 2 caractères minimum'); const ch = chat(); if (!ch.channels.includes(n)) ch.channels.push(n); ui.conv = 'ch:' + n; convOf(ui.conv); saveNow(); closeModal(); renderChat(); pollInbox(); };
