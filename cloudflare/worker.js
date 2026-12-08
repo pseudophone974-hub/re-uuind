@@ -29,6 +29,7 @@ export default {
     try {
       // --- comptes : pseudo + mot de passe. Le mot de passe est dérivé (PBKDF2) sur l'appareil : le serveur ne voit jamais le vrai mot de passe ---
       let mt;
+      const follows = async (a, b) => !!(await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(a, b).first());
       const newToken = async handle => { const t = rid() + rid() + rid(); await DB.prepare('INSERT INTO tokens(hash,handle,t) VALUES(?,?,?)').bind(await sha(t), handle, Date.now()).run(); return t; };
       if (path === '/register' && m === 'POST') {
         const handle = clip(body.handle, 20).toLowerCase(); if (!HANDLE.test(handle)) return err('Pseudo invalide');
@@ -74,7 +75,7 @@ export default {
         const who = need(), conv = clip(body.conv, 60); if (!CONV.test(conv)) return err('Conversation invalide');
         if (conv.startsWith('dm:') && !conv.split(':').slice(1).includes(who)) return err('Interdit', 403);
         const text = clip(body.text, 4000), f = body.file && FID.test(body.file.id || '') ? body.file : null; if (!text.trim() && !f) return err('Message vide');
-        if (conv.startsWith('dm:')) { const other = conv.split(':').slice(1).find(x => x !== who); if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(other).first())) return err('Utilisateur introuvable', 404); }
+        if (conv.startsWith('dm:')) { const other = conv.split(':').slice(1).find(x => x !== who); if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(other).first())) return err('Utilisateur introuvable', 404); if (!(await follows(who, other))) return err('Suis cette personne pour lui écrire', 403); }
         const id = rid(), t = Date.now(); await DB.prepare('INSERT INTO msgs(id,conv,sender,t,text,fid,fname,fsize,fmime,p2p) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id, conv, who, t, text, f?.id || null, clip(f?.name, 120), f ? +f.size || 0 : null, clip(f?.mime, 80), f?.p2p ? 1 : 0).run();
         if (Math.random() < 0.05) await DB.prepare('DELETE FROM msgs WHERE t<?').bind(t - 90 * DAY).run();
         return json({ id, t });
@@ -86,7 +87,7 @@ export default {
       }
       // --- signalisation pour les transferts directs (WebRTC) ---
       if (path === '/signal' && m === 'POST') {
-        const who = need(), to = clip(body.to, 20); if (!HANDLE.test(to)) return err('Destinataire invalide');
+        const who = need(), to = clip(body.to, 20); if (!HANDLE.test(to)) return err('Destinataire invalide'); if (!(await follows(who, to)) && !(await follows(to, who))) return err('Interdit', 403);
         await DB.prepare('DELETE FROM sig WHERE t<?').bind(Date.now() - 300e3).run();
         await DB.prepare('INSERT INTO sig(to_user,from_user,t,data) VALUES(?,?,?,?)').bind(to, who, Date.now(), clip(JSON.stringify(body.data), 12000)).run(); return json({ ok: 1 });
       }
@@ -96,14 +97,14 @@ export default {
         return json(r.results.map(x => ({ from: x.from_user, data: JSON.parse(x.data) })));
       }
       if (path === '/users' && m === 'GET') {
-        const r = await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.share,u.seen,(SELECT COUNT(*) FROM follows f WHERE f.followee=u.handle) followers FROM users u ORDER BY followers DESC, created DESC LIMIT 60').all();
-        return json(r.results.map(u => ({ ...u, share: !!u.share })));
+        const r = await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.share,u.seen,(SELECT COUNT(*) FROM follows f WHERE f.followee=u.handle) followers,(SELECT 1 FROM follows f WHERE f.follower=? AND f.followee=u.handle) followed FROM users u ORDER BY followers DESC, created DESC LIMIT 60').bind(me || '').all();
+        return json(r.results.map(u => ({ ...u, share: !!u.share, followed: !!u.followed, seen: u.followed || u.handle === me ? u.seen : 0 })));
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)$/)) && m === 'GET') {
         const h = mt[1], u = await DB.prepare('SELECT handle,emoji,avatar,share,seen FROM users WHERE handle=?').bind(h).first(); if (!u) return err('Introuvable', 404);
         const f = await DB.prepare('SELECT COUNT(*) c FROM follows WHERE followee=?').bind(h).first();
         const fd = me ? await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(me, h).first() : null;
-        return json({ ...u, share: !!u.share, followers: f.c, followed: !!fd, canCopy: !!u.share && me !== h });
+        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, canCopy: !!u.share && me !== h });
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)\/follow$/)) && m === 'POST') {
         const h = mt[1], who = need(); if (h === who) return err('Impossible');
@@ -128,7 +129,8 @@ export default {
       }
       // --- publications ---
       if (path === '/feed' && m === 'GET') {
-        const r = await DB.prepare(`SELECT p.*, u.emoji, u.avatar, u.seen, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) likes, (SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user=?) liked FROM posts p JOIN users u ON u.handle=p.user WHERE p.t > ? ORDER BY p.t DESC LIMIT 50`).bind(me || '', Date.now() - 48 * 3600e3).all();
+        const who = need();
+        const r = await DB.prepare(`SELECT p.*, u.emoji, u.avatar, u.seen, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) likes, (SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user=?) liked FROM posts p JOIN users u ON u.handle=p.user WHERE p.t > ? AND (p.user=? OR p.user IN (SELECT followee FROM follows WHERE follower=?)) ORDER BY p.t DESC LIMIT 50`).bind(who, Date.now() - 48 * 3600e3, who, who).all();
         return json(r.results.map(p => ({ id: p.id, user: p.user, type: p.type, caption: p.caption, payload: p.payload ? JSON.parse(p.payload) : undefined, images: p.images ? JSON.parse(p.images) : [], t: p.t, likes: p.likes, liked: !!p.liked, author: { handle: p.user, emoji: p.emoji, avatar: p.avatar, seen: p.seen } })));
       }
       if (path === '/posts' && m === 'POST') {
