@@ -21,8 +21,8 @@ const I = {
   home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5v8.5H4z"/><path d="M10 20v-5.5h4V20"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
 };
-const TABS = [['sched', 'Emploi du temps'], ['notes', 'Notes'], ['social', 'Social'], ['sport', 'Sport'], ['settings', 'Réglages']];
-const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], tab: 'sched', cat: 'pro', weekOff: 0, selDay: (new Date().getDay() + 6) % 7, nMode: 'note', sTab: 'feed', polls: [], quickDate: null, cutAvg: null, classUps: [], cfeed: null, fCat: 'all' };
+const TABS = [['sched', 'Agenda'], ['notes', 'Notes'], ['social', 'Social'], ['sport', 'Sport'], ['settings', 'Réglages']];
+const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], tab: 'sched', cat: 'all', nFilt: 'all', weekOff: 0, selDay: (new Date().getDay() + 6) % 7, nMode: 'note', sTab: 'feed', polls: [], quickDate: null, cutAvg: null, classUps: [], cfeed: null, fCat: 'all' };
 
 // ---------- utilitaires UI ----------
 let toastT;
@@ -164,7 +164,15 @@ function go(tab, origin) {
 }
 function render() { ({ sport: renderSport, home: renderHome, sched: renderSched, notes: renderNotes, social: renderSocial, settings: renderSettings })[ui.tab](); }
 const clock = () => { const d = new Date(); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const topbar = (title, pills) => `<div class="top"><div class="hbspace"></div><h1>${title}</h1><div class="grow"></div>${pills || ''}<div class="status"><button class="sbtn" data-search aria-label="Rechercher">🔍</button><span class="chip">${online() ? '☁️ en ligne' : '🧪 démo locale'}</span><span data-clock>${clock()}</span></div></div>`;
+const topbar = (title, pills) => `<div class="top"><div class="hbspace"></div><h1>${title}</h1><div class="grow"></div>${pills || ''}<div class="status"><button class="sbtn" data-search aria-label="Rechercher">🔍</button>${online() ? '' : '<span class="chip">🧪 démo</span>'}</div></div>`;
+// bouton « Afficher : … ▾ » (un seul bouton au lieu de plusieurs onglets)
+const filtBtn = (opts, cur, attr) => `<button class="fbtn" data-${attr}>${(opts.find(o => o[0] === cur) || opts[0])[1]} <span>▾</span></button>`;
+function pickSheet(title, opts, cur, onPick, sub = '') {
+  openModal(`<h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}<div class="picklist">${opts.map(([k, l, d]) => `<button class="opt ${cur === k ? 'on' : ''}" data-pk="${k}"><span><b>${l}</b>${d ? `<br><small>${d}</small>` : ''}</span></button>`).join('')}</div><button class="btn ghost" id="pk-x" style="margin-top:6px">Annuler</button>`, sh => {
+    $$('[data-pk]', sh).forEach(b => b.onclick = () => { closeModal(); Sound.play('tap'); onPick(b.dataset.pk); });
+    $('#pk-x', sh).onclick = closeModal;
+  });
+}
 setInterval(() => $$('[data-clock]').forEach(c => c.textContent = clock()), 20000);
 const pills = (items, cur, attr) => `<div class="pills">${items.map(([k, l]) => `<button class="pill ${cur === k ? 'on' : ''}" data-${attr}="${k}">${l}</button>`).join('')}</div>`;
 
@@ -297,17 +305,18 @@ function evHTML(ev, date) {
   const p = pollFor(ev), tot = p ? p.yes.length + p.no.length : 0;
   return `<div class="ev ${ev.virtual ? 'cut' : ''} ${kindCls(ev)} ${ui.selMode && ui.sel.has(ev.id) ? 'picked' : ''} ${ui.selMode && !ev.virtual ? 'pickable' : ''}" data-ev="${ev.id}" data-date="${iso(date)}"><b>${esc(ev.title)}</b><small>${ev.start ? `${ev.start}${ev.end ? ' – ' + ev.end : ''}` : ''}${ev.note ? ' ' + esc(ev.note) : ''}</small>${ev.kind === 'eval' ? '<div class="chip" style="margin-top:4px">📝 Évaluation</div>' : ev.kind === 'event' ? '<div class="chip" style="margin-top:4px">⭐ Événement</div>' : ''}${ev.links?.length ? `<div class="chip" style="margin-top:4px">📎 ${ev.links.length}</div>` : ''}${ev.need ? `<div class="chip" style="margin-top:4px">🎒 ${esc(ev.need)}</div>` : ''}${p ? `<div class="vote"><span class="chip">🗳 ${p.yes.length}✓ ${p.no.length}✗${tot ? ` · ${p.yes.length >= p.no.length ? 'Oui' : 'Non'}` : ''}</span></div>` : ''}</div>`;
 }
+const SCHED_F = [['all', '🗓 Tout afficher', 'Cours, perso et sport ensemble'], ['pro', '🎓 Cours seulement', 'Ton emploi du temps de cours / travail'], ['perso', '🏠 Perso seulement', 'Sorties, rendez-vous, sport'], ['quick', '⚡ Rappels rapides', 'Les petites choses à ne pas oublier']];
 async function renderSched() {
   const P = $('#p-sched'), s = get();
   ui.cutInfo = await cutInfo();
   const mon = addDays(mondayOf(new Date()), ui.weekOff * 7), days = [...Array(7)].map((_, i) => addDays(mon, i)), today = iso(new Date());
-  const cats = [['pro', '🎓 Professionnel'], ['perso', '🏠 Personnel'], ['quick', '⚡ Rapide']];
+
   let body;
   if (ui.cat === 'quick') {
     const notes = s.notes.filter(n => n.quick).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    body = `<div class="scroll">${notes.length ? '<div class="cards">' + notes.map(noteCard).join('') + '</div>' : `<div class="empty"><big>⚡</big>Aucune note rapide.<br>Écris une note avec une date dans <b>Notes → Note</b> et choisis de la reporter ici.</div>`}</div>`;
+    body = `<div class="scroll">${notes.length ? '<div class="cards">' + notes.map(noteCard).join('') + '</div>' : `<div class="empty"><big>⚡</big>Aucune note rapide.<br>Touche ＋ puis « Rappel rapide », ou coche « Me le rappeler dans l'agenda » dans une note.</div>`}</div>`;
   } else {
-    const evs = [...s.events.filter(e => e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' ? virtualEvents() : [])];
+    const evs = [...s.events.filter(e => ui.cat === 'all' ? ['pro', 'perso', 'sport'].includes(e.cat) : e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' || ui.cat === 'all' ? virtualEvents() : [])];
     body = `<div class="daystrip">${days.map((d, i) => `<button class="dchip ${ui.selDay === i ? 'on' : ''} ${iso(d) === today ? 'today' : ''}" data-day="${i}">${DAYS[i]}<small>${d.getDate()}</small></button>`).join('')}</div>
     <div class="week">${days.map((d, i) => {
       const list = evs.filter(e => occursOn(e, d)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
@@ -315,17 +324,16 @@ async function renderSched() {
     }).join('')}</div>`;
   }
   const label = ui.weekOff === 0 ? 'Cette semaine' : `${mon.getDate()} ${MONTHS[mon.getMonth()]}`;
-  P.innerHTML = topbar('Emploi du temps', pills(cats, ui.cat, 'cat')) + updBanner() + `<div class="row"><button class="btn ghost sm" data-wk="-1">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}${ui.cat !== 'quick' ? `<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} sélectionné${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : `<button class="btn ghost sm" data-import title="Importer un calendrier (.ics)">📥<span class="hs"> Importer</span></button><button class="btn ghost sm trash" data-trash title="1 clic : choisir · 2 clics : tout supprimer">🗑</button>`}` : ''}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}${ui.cat !== 'quick' ? '<button class="fab" data-add aria-label="Ajouter">+</button>' : ''}</div>`;
+  P.innerHTML = topbar('Agenda', filtBtn(SCHED_F, ui.cat, 'sfilt')) + updBanner() + `<div class="row"><button class="btn ghost sm" data-wk="-1" aria-label="Semaine précédente">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1" aria-label="Semaine suivante">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} choisi${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : '<button class="btn ghost sm" data-more aria-label="Plus d\'options">⋯</button>'}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}<button class="fab" data-add aria-label="Ajouter">+</button></div>`;
 }
 $('#p-sched').addEventListener('click', e => {
   if (e.target.closest('[data-ups]')) return updatesSheet();
   const t = e.target;
-  const cat = t.closest('[data-cat]'); if (cat) { ui.cat = cat.dataset.cat; ui.selMode = false; ui.sel.clear(); return renderSched(); }
+  if (t.closest('[data-sfilt]')) return pickSheet('Afficher', SCHED_F, ui.cat, k => { ui.cat = k; ui.selMode = false; ui.sel.clear(); renderSched(); });
+  if (t.closest('[data-more]')) return schedMore();
   const d = t.closest('[data-day]'); if (d) { ui.selDay = +d.dataset.day; return renderSched(); }
   const w = t.closest('[data-wk]'); if (w) { ui.weekOff = w.dataset.wk === '0' ? 0 : ui.weekOff + +w.dataset.wk; Sound.play('swoosh'); return renderSched(); }
-  if (t.closest('[data-add]')) return eventForm();
-  if (t.closest('[data-import]')) return importICS();
-  if (t.closest('[data-trash]')) return trashClick();
+  if (t.closest('[data-add]')) return addSheet();
   if (t.closest('[data-selcancel]')) { ui.selMode = false; ui.sel.clear(); return renderSched(); }
   if (t.closest('[data-delsel]')) return confirmDelete(`Supprimer ${ui.sel.size} élément${ui.sel.size > 1 ? 's' : ''} sélectionné${ui.sel.size > 1 ? 's' : ''} ?`, 'Supprimer', () => { const s = get(); s.events = s.events.filter(e => !ui.sel.has(e.id)); ui.selMode = false; ui.sel.clear(); save(); renderSched(); toast('🗑 Supprimé'); });
   const ev = t.closest('[data-ev]'); if (ev && ui.selMode) { if (ev.classList.contains('cut')) return; const id = ev.dataset.ev; ui.sel.has(id) ? ui.sel.delete(id) : ui.sel.add(id); Sound.play('pop'); return renderSched(); }
@@ -333,12 +341,57 @@ $('#p-sched').addEventListener('click', e => {
   
   const n = t.closest('[data-note]'); if (n) return openNote(n.dataset.note);
 });
-// 1 clic sur la corbeille = mode sélection ; 2 clics rapides = tout supprimer (avec confirmation)
-let trashT = 0;
-function trashClick() {
-  if (trashT) { clearTimeout(trashT); trashT = 0; const cat = ui.cat === 'quick' ? 'perso' : ui.cat, n = get().events.filter(e => e.cat === cat).length;
-    return n ? confirmDelete(`Supprimer tout l'emploi du temps ${cat === 'pro' ? 'professionnel' : 'personnel'} (${n} élément${n > 1 ? 's' : ''}) ? Cette action est définitive.`, 'Tout supprimer', () => { const s = get(); s.events = s.events.filter(e => e.cat !== cat); ui.selMode = false; ui.sel.clear(); save(); renderSched(); toast('🗑 Emploi du temps vidé'); }) : toast('Rien à supprimer'); }
-  trashT = setTimeout(() => { trashT = 0; ui.selMode = true; ui.sel.clear(); Sound.play('pop'); renderSched(); toast('Touche les éléments à supprimer'); }, 280);
+// ---- emploi du temps de la fac (ADE…) : abonnement par lien, mis à jour tout seul ----
+const hashStr = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+async function syncIcs(force) {
+  const s = get(), sub = s.settings.ics; if (!sub?.url || !online() || !s.profile.token) return;
+  if (!force && Date.now() - (sub.t || 0) < 2 * 3600e3) return;
+  try {
+    const list = parseICS(await api.icsText(sub.url)); if (!list.length) throw new Error('aucun cours trouvé');
+    const old = new Map(s.events.filter(e => e.source === 'ics').map(e => [e.id, e]));
+    s.events = s.events.filter(e => e.source !== 'ics');
+    list.forEach(e => { const id = 'i' + hashStr(e.title + e.date + e.start); s.events.push({ ...e, id, cat: 'pro', source: 'ics', kind: /exam|[ée]val|contr[ôo]le|\bDS\b|\bCC\b|partiel/i.test(e.title) ? 'eval' : '', need: e.note ? '📍 ' + e.note : '', note: '', links: old.get(id)?.links || [] }); });
+    sub.t = Date.now(); sub.n = list.length; sub.err = ''; save(); if (ui.tab === 'sched') renderSched(); return list.length;
+  } catch (er) { sub.err = er.message; sub.t = Date.now(); save(); if (force) throw er; }
+}
+function icsSheet() {
+  const sub = get().settings.ics || {};
+  openModal(`<h2>🔗 Emploi du temps de la fac</h2><p class="sub">Colle le lien d'export de ton emploi du temps (ADE, Hyperplanning, Google Agenda…). L'app le relit toute seule : si la fac change un cours, il change ici aussi.</p>
+  <ol class="steps"><li>Sur ADE, ouvre ton groupe (ex : GC1-TP B2).</li><li>En bas à gauche, dans <b>Options</b>, touche l'icône <b>Exporter vers agenda</b> (calendrier avec une flèche).</li><li>Choisis toute l'année, génère l'URL et copie-la.</li></ol>
+  <div class="field" style="margin-top:10px"><label>Lien de l'emploi du temps</label><input id="ics-u" value="${esc(sub.url || '')}" placeholder="https://…/anonymous_cal.jsp?…" autocapitalize="off"></div>
+  ${sub.url ? `<p class="sub">${sub.err ? '⚠️ ' + esc(sub.err) : `✓ ${sub.n || 0} cours · mis à jour ${sub.t ? timeAgo(sub.t) : '—'}`}</p>` : ''}
+  <p class="sub">💡 Tu as créé une classe ? Relie-la plutôt dans Social → Classes → Modifier → « Synchro ADE » : tous les membres seront mis à jour.</p>
+  <div class="row" style="flex-wrap:wrap;margin-top:10px"><button class="btn" id="ics-ok">${sub.url ? '↻ Mettre à jour' : 'Connecter'}</button>${sub.url ? '<button class="btn ghost" id="ics-off">Arrêter la synchro</button>' : ''}<button class="btn ghost" id="ics-x">Fermer</button></div>`, sh => {
+    $('#ics-x', sh).onclick = closeModal;
+    const off = $('#ics-off', sh); if (off) off.onclick = () => { const s = get(); s.events = s.events.filter(e => e.source !== 'ics'); delete s.settings.ics; save(); closeModal(); renderSched(); toast('Synchro arrêtée'); };
+    $('#ics-ok', sh).onclick = async () => {
+      const u = $('#ics-u', sh).value.trim(); if (!/^https?:\/\//.test(u)) return toast('Colle le lien complet (il commence par https://)');
+      if (!online()) return toast('Il faut être connecté à ton compte en ligne');
+      const b = $('#ics-ok', sh); b.disabled = true; b.textContent = '⏳ Lecture…';
+      get().settings.ics = { url: u, t: 0 };
+      try { const n = await syncIcs(true); Sound.play('success'); toast(`✓ ${n} cours importés, mis à jour automatiquement`); closeModal(); }
+      catch (er) { b.disabled = false; b.textContent = 'Connecter'; toast('Impossible : ' + er.message); }
+    };
+  });
+}
+// ＋ : on demande d'abord ce qu'on ajoute
+function addSheet() {
+  pickSheet('Ajouter', [['pro', '🎓 Un cours', 'Cours, TD, évaluation, réunion de travail…'], ['perso', '🏠 Un truc perso', 'Rendez-vous, sortie, anniversaire…'], ['quick', '⚡ Un rappel rapide', 'Une petite chose à ne pas oublier']], '', k => {
+    if (k !== 'quick') return eventForm(null, k);
+    const n = { id: uid(), mode: 'note', title: '', body: '', date: iso(new Date()), quick: true, created: Date.now(), isNew: true };
+    go('notes'); openNote(null, n);
+  });
+}
+// ⋯ : actions moins fréquentes, rangées à part
+function schedMore() {
+  const catOf = () => ['pro', 'perso'].includes(ui.cat) ? ui.cat : null;
+  pickSheet('Plus d\'options', [['sub', '🔗 Emploi du temps de la fac (ADE)', get().settings.ics?.url ? 'Synchro active · se met à jour toute seule' : 'Colle le lien une fois, il se met à jour tout seul'], ['ics', '📥 Importer un fichier calendrier', 'Fichier .ics (Google Agenda, ENT de la fac, Outlook…)'], ['sel', '☑️ Choisir des éléments à supprimer', ''], ['all', '🗑 Tout supprimer', 'Vide les cours ou le perso (on te demande lequel)']], '', k => {
+    if (k === 'sub') return icsSheet();
+    if (k === 'sel') { ui.selMode = true; ui.sel.clear(); renderSched(); return toast('Touche les éléments à supprimer'); }
+    const ask = fn => catOf() ? fn(catOf()) : pickSheet('Lequel ?', [['pro', '🎓 Les cours'], ['perso', '🏠 Le perso']], '', fn);
+    if (k === 'ics') return ask(c => importICS(c));
+    ask(cat => { const n = get().events.filter(e => e.cat === cat && !e.source?.startsWith('class:')).length; if (!n) return toast('Rien à supprimer'); confirmDelete(`Supprimer tout ${cat === 'pro' ? 'tes cours' : 'ton perso'} (${n} élément${n > 1 ? 's' : ''}) ? C'est définitif.`, 'Tout supprimer', () => { const s = get(); s.events = s.events.filter(e => e.cat !== cat || e.source?.startsWith('class:')); ui.selMode = false; ui.sel.clear(); save(); renderSched(); toast('🗑 Vidé'); }); });
+  });
 }
 function confirmDelete(msg, label, fn) {
   openModal(`<h2>Êtes-vous sûr ?</h2><p style="margin:10px 0 18px">${esc(msg)}</p><div class="row"><button class="btn danger" id="cd-ok">${esc(label)}</button><button class="btn ghost" id="cd-no">Annuler</button></div>`, sh => { $('#cd-no', sh).onclick = closeModal; $('#cd-ok', sh).onclick = () => { closeModal(); fn(); }; });
@@ -360,16 +413,17 @@ function parseICS(txt) {
   }
   return out.slice(0, 1500).map(e => ({ id: uid(), title: e.title.slice(0, 80), date: e.s.date, start: e.s.time, end: e.e && e.e.date === e.s.date ? e.e.time : '', repeat: e.repeat || 'none', need: '', note: (e.note || '').slice(0, 60) }));
 }
-function importICS() {
+function importICS(cat = 'pro') {
   const i = Object.assign(document.createElement('input'), { type: 'file', accept: '.ics,text/calendar' });
   i.onchange = async () => { const f = i.files[0]; if (!f) return; try {
     const list = parseICS(await f.text()); if (!list.length) return toast("Aucun événement trouvé dans ce fichier");
-    const cat = ui.cat === 'quick' ? 'perso' : ui.cat, s = get(); list.forEach(e => s.events.push({ ...e, cat })); save(); Sound.play('success'); renderSched(); toast(`📥 ${list.length} événement${list.length > 1 ? 's' : ''} importé${list.length > 1 ? 's' : ''}`);
+    const s = get(); list.forEach(e => s.events.push({ ...e, cat })); save(); Sound.play('success'); renderSched(); toast(`📥 ${list.length} événement${list.length > 1 ? 's' : ''} importé${list.length > 1 ? 's' : ''}`);
   } catch { toast('Fichier illisible'); } };
   i.click();
 }
 function linkables() { const s = get(); return [...s.notes.filter(n => !n.quick && n.mode !== 'note').map(n => ({ k: 'note', id: n.id, icon: '📝', title: n.title || (n.body || '').slice(0, 24) || 'Note' })), ...s.docs.map(d => ({ k: 'doc', id: d.id, icon: docIcon(d), title: d.name }))]; }
-function eventForm(ev, cat = ui.cat) {
+function eventForm(ev, cat) {
+  cat = cat || ev?.cat || (['pro', 'perso', 'sport'].includes(ui.cat) ? ui.cat : 'pro');
   const e = ev || { title: '', date: iso(addDays(mondayOf(new Date()), ui.selDay)), start: '08:00', end: '09:00', repeat: cat === 'pro' ? 'weekly' : cat === 'sport' ? 'weekly' : 'none', need: '' };
   openModal(`<h2>${ev ? 'Modifier' : cat === 'sport' ? 'Nouvelle séance' : 'Nouvel événement'} · ${{ pro: 'Pro', perso: 'Perso', sport: 'Sport' }[cat]}</h2><br>
   <div class="field"><label>Titre</label><input id="f-t" value="${esc(e.title)}" placeholder="${cat === 'pro' ? 'Maths, TP, réunion…' : cat === 'sport' ? 'Musculation, course, natation…' : 'Courses, coiffeur…'}"></div>
@@ -396,7 +450,7 @@ function eventSheet(id, dateStr) {
   if (ev.cat === 'sport') return sportEventSheet(ev, dateStr);
   if (ev.virtual) return openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(ev.date)}<br>${esc(ev.note || '')}</p><br><div class="row"><button class="btn" id="c-done">✂️ J'y suis allé</button><button class="btn ghost" id="c-x">Fermer</button></div>`, sh => { $('#c-done', sh).onclick = cutDone; $('#c-x', sh).onclick = closeModal; });
   const p = pollFor(ev), cls = ev.source?.startsWith('class:') ? s.classes[ev.source.slice(6)] : null;
-  openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${cls ? ` · 🏫 ${esc(cls.code)} (${esc(scopeLabel(ev.cgrp))})` : ev.source && !ev.source.startsWith('class:') ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
+  openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${cls ? ` · 🏫 ${esc(cls.code)} (${esc(scopeLabel(ev.cgrp))})` : ev.source === 'ics' ? ' · 🔗 emploi du temps de la fac' : ev.source && !ev.source.startsWith('class:') ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
   <div class="lnks">${(ev.links || []).map(l => linkables().find(x => x.id === l.id)).filter(Boolean).map(x => `<button class="lnk" data-open="${x.k}:${x.id}">${x.icon} ${esc(x.title)} <span>›</span></button>`).join('')}<button class="lnk add" id="e-newnote">＋ Nouvelle note pour ce cours</button></div><br>
   ${p ? pollHTML(p) : cls ? `<div class="field"><label>Question ou note pour ceux qui ont ce cours (${esc(scopeLabel(ev.cgrp))})</label><input id="q-t" placeholder="On a besoin des EPI ?"><div class="row" style="margin-top:8px"><button class="btn sm" id="q-go">🗳 Lancer un vote</button><button class="btn ghost sm" id="q-note">📝 Publier comme note</button></div></div>` : '<p class="sub">💡 Pour poser une question à ta classe sur ce cours, mets-le dans une classe (Social → 📅 Classes).</p>'}
   <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-copy">📋 Copier</button>${cls ? '<button class="btn ghost sm" id="e-cls">✏️ Modifier dans la classe</button>' : '<button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button>'}<button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
@@ -464,37 +518,21 @@ function noteCard(n) {
   const holdable = n.origin ? 'data-origin="1"' : '';
   return `<div class="card" data-note="${n.id}" ${holdable}><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
 }
+const NOTES_F = [['all', '🗂 Tout afficher', 'Notes, cours et documents'], ['note', '⚡ Notes rapides', 'Petites choses à retenir'], ['text', '📝 Notes de cours', 'Cours, leçons, textes longs'], ['doc', '📎 Documents', 'PDF, photos, fichiers Word…']];
 function renderNotes() {
-  const P = $('#p-notes'), s = get(), m = ui.nMode;
-  const modes = [['note', '⚡ Note'], ['text', '📝 Texte'], ['long', '🗄 Long terme']];
-  let body = '';
-  if (m === 'note') {
-    const list = s.notes.filter(n => n.mode === 'note').sort((a, b) => b.created - a.created);
-    body = `<div class="glass" style="padding:14px;border-radius:24px"><textarea id="qn-t" style="min-height:64px" placeholder="Écris vite un truc à ne pas oublier…"></textarea>
-    <div class="row" style="margin-top:10px"><button class="btn ghost sm" data-qd="today">Aujourd'hui</button><button class="btn ghost sm" data-qd="tomorrow">Demain</button><input id="qn-d" type="date" style="width:auto" value="${ui.quickDate || ''}"><div class="grow"></div><button class="btn" id="qn-ok">Ajouter</button></div></div>
-    <div class="scroll" style="margin-top:12px">${list.length ? '<div class="cards">' + list.map(noteCard).join('') + '</div>' : '<div class="empty"><big>⚡</big>Tes notes rapides apparaîtront ici.</div>'}</div>`;
-  } else if (m === 'text') {
-    const list = s.notes.filter(n => n.mode === 'text').sort((a, b) => b.created - a.created);
-    body = `<div class="row"><button class="btn" data-newtext>＋ Nouvelle note</button><button class="btn ghost" data-import>📥 Importer depuis un autre bloc-notes</button></div>
-    <div class="scroll" style="margin-top:12px">${list.length ? '<div class="cards">' + list.map(noteCard).join('') + '</div>' : `<div class="empty"><big>📝</big>Cours, leçons, évaluations…<br>Importe tes notes Samsung Notes, Google Keep, Notes de Xiaomi/Oppo/Nothing, Pixel… (fichiers txt, md, html, pdf, images, sdocx).</div>`}</div>
-    <div class="hint"><span data-k="⏺">Appui long sur une note importée = ouvre l'app d'origine</span></div>`;
-  } else {
-    const docs = s.docs;
-    body = `<div class="row"><button class="btn" data-adddoc>＋ Ajouter un document</button><span class="sub">Stocké uniquement sur cet appareil.</span></div>
-    <div class="scroll" style="margin-top:12px">${docs.length ? '<div class="cards">' + docs.map(d => `<div class="card" data-doc="${d.id}"><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>`).join('') + '</div>' : '<div class="empty"><big>🗄</big>Documents du dentiste, PDF administratifs, convention de stage…</div>'}</div>`;
-  }
-  P.innerHTML = topbar('Notes', pills(modes, m, 'nm')) + `<div class="glass panel" style="position:relative;overflow:hidden">${body}<div class="editor" id="editor"></div></div>`;
+  const P = $('#p-notes'), s = get(), f = ui.nFilt || 'all';
+  const notes = s.notes.filter(n => f === 'all' || f === n.mode).map(n => ({ t: n.created || 0, h: noteCard(n) }));
+  const docs = f === 'all' || f === 'doc' ? s.docs.map(d => ({ t: d.added || d.created || 0, h: `<div class="card" data-doc="${d.id}"><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>` })) : [];
+  const items = (f === 'doc' ? docs : [...notes, ...docs]).sort((a, b) => b.t - a.t);
+  const empty = { all: 'Rien pour l\'instant.<br>Touche <b>＋</b> pour écrire une note ou ajouter un document.', note: 'Aucune note rapide.', text: 'Aucune note de cours.', doc: 'Aucun document.<br>Touche <b>＋</b> → « Ajouter un fichier ».' }[f];
+  P.innerHTML = topbar('Notes', filtBtn(NOTES_F, f, 'nfilt')) + `<div class="glass panel" style="position:relative;overflow:hidden"><div class="scroll">${items.length ? '<div class="cards">' + items.map(x => x.h).join('') + '</div>' : `<div class="empty"><big>📝</big>${empty}</div>`}</div><button class="fab" data-nadd aria-label="Ajouter">+</button><div class="editor" id="editor"></div></div>`;
 }
 const docIcon = d => /pdf/.test(d.type) ? '📕' : /image/.test(d.type) ? '🖼' : /word|doc/.test(d.type) ? '📘' : '📄';
 function quickDateVal(k) { return iso(k === 'today' ? new Date() : addDays(new Date(), 1)); }
 $('#p-notes').addEventListener('click', e => {
   const t = e.target;
-  const nm = t.closest('[data-nm]'); if (nm) { ui.nMode = nm.dataset.nm; return renderNotes(); }
-  const qd = t.closest('[data-qd]'); if (qd) { $('#qn-d').value = quickDateVal(qd.dataset.qd); return; }
-  if (t.closest('#qn-ok')) return addQuickNote();
-  if (t.closest('[data-newtext]')) return openNote(null);
-  if (t.closest('[data-import]')) return importFlow();
-  if (t.closest('[data-adddoc]')) return addDocs();
+  if (t.closest('[data-nfilt]')) return pickSheet('Afficher', NOTES_F, ui.nFilt, k => { ui.nFilt = k; renderNotes(); });
+  if (t.closest('[data-nadd]')) return pickSheet('Ajouter', [['write', '✏️ Écrire une note', 'Tu choisiras le style en l\'enregistrant'], ['file', '📎 Ajouter un fichier', 'PDF, photo, Word… (gardé sur cet appareil et ton compte)'], ['import', '📥 Importer d\'une autre app', 'Samsung Notes, Google Keep, Notes Xiaomi…']], '', k => k === 'write' ? openNote(null) : k === 'file' ? addDocs() : importFlow());
   const dc = t.closest('[data-doc]'); if (dc) return docSheet(dc.dataset.doc);
   const n = t.closest('[data-note]'); if (n && !n.dataset.justheld) return openNote(n.dataset.note);
 });
@@ -510,23 +548,27 @@ function addQuickNote() {
 }
 // éditeur plein panneau
 let cur = null;
-function openNote(id) {
-  const s = get(), n = id ? s.notes.find(x => x.id === id) : { id: uid(), mode: 'text', title: '', body: '', created: Date.now(), isNew: true };
+function openNote(id, preset) {
+  const s = get(), n = preset || (id ? s.notes.find(x => x.id === id) : { id: uid(), mode: 'text', title: '', body: '', created: Date.now(), isNew: true });
   if (!n) return; cur = n;
   if (ui.tab !== 'notes') { ui.tab = 'notes'; go('notes'); }
-  const ed = $('#editor'); if (!ed) return;
+  let ed = $('#editor'); if (!ed) { renderNotes(); ed = $('#editor'); } if (!ed) return;
   ed.innerHTML = `<div class="row"><input id="ed-t" placeholder="Titre" value="${esc(n.title)}" style="flex:1;font-weight:800"><button class="btn sm" id="ed-ok">✓ Fermer</button></div>
   <textarea id="ed-b" placeholder="Écris ton cours, une leçon, une évaluation…">${esc(n.body)}</textarea>
-  <div class="row">${n.blob ? '<button class="btn ghost sm" id="ed-file">📎 Ouvrir le fichier</button>' : ''}${n.origin ? `<button class="btn ghost sm" id="ed-orig">↗ Ouvrir dans ${esc(n.origin.app)}</button>` : ''}<input id="ed-d" type="date" style="width:auto" value="${n.date || ''}" title="Date de rappel"><label class="chip"><input id="ed-q" type="checkbox" style="width:auto" ${n.quick ? 'checked' : ''}> ⚡ volet rapide</label><div class="grow"></div>${n.isNew ? '' : '<button class="btn ghost sm" id="ed-del">Supprimer</button>'}</div>`;
+  <div class="row">${n.blob ? '<button class="btn ghost sm" id="ed-file">📎 Ouvrir le fichier</button>' : ''}${n.origin ? `<button class="btn ghost sm" id="ed-orig">↗ Ouvrir dans ${esc(n.origin.app)}</button>` : ''}<input id="ed-d" type="date" style="width:auto" value="${n.date || ''}" title="Date de rappel"><label class="chip"><input id="ed-q" type="checkbox" style="width:auto" ${n.quick ? 'checked' : ''}> 🔔 Me le rappeler dans l'agenda</label>${n.isNew ? '' : `<select id="ed-m" style="width:auto"><option value="note" ${n.mode === 'note' ? 'selected' : ''}>⚡ Note rapide</option><option value="text" ${n.mode !== 'note' ? 'selected' : ''}>📝 Note de cours</option></select>`}<div class="grow"></div>${n.isNew ? '' : '<button class="btn ghost sm" id="ed-del">Supprimer</button>'}</div>`;
   ed.classList.add('on'); Sound.play('open');
-  $('#ed-ok').onclick = () => { saveEditor(); closeEditor(); };
+  $('#ed-ok').onclick = () => {
+    if (!n.isNew) { saveEditor(); return closeEditor(); }
+    if (!$('#ed-t').value.trim() && !$('#ed-b').value.trim()) return closeEditor(true);
+    pickSheet('Enregistrer comme…', [['note', '⚡ Note rapide', 'Une petite chose à retenir'], ['text', '📝 Note de cours', 'Cours, leçon, texte long']], n.mode, k => { n.mode = k; saveEditor(); closeEditor(true); Sound.play('success'); toast('Note enregistrée ✓'); });
+  };
   const del = $('#ed-del'); if (del) del.onclick = () => { s.notes = s.notes.filter(x => x.id !== n.id); S.delBlob(n.id).catch(() => {}); save(); cur = null; closeEditor(true); };
   const f = $('#ed-file'); if (f) f.onclick = () => openBlob(n.id, n.blobName);
   const o = $('#ed-orig'); if (o) o.onclick = () => openOriginal(n);
 }
 function saveEditor() {
   if (!cur) return; const n = cur, s = get();
-  n.title = $('#ed-t').value.trim(); n.body = $('#ed-b').value; n.date = $('#ed-d').value || null; n.quick = $('#ed-q').checked;
+  n.title = $('#ed-t').value.trim(); n.body = $('#ed-b').value; n.date = $('#ed-d').value || null; n.quick = $('#ed-q').checked; if ($('#ed-m')) n.mode = $('#ed-m').value; if (n.quick && !n.date) n.date = iso(new Date());
   if (n.isNew) { if (!n.title && !n.body) return; delete n.isNew; s.notes.push(n); }
   save();
 }
@@ -678,10 +720,12 @@ function diffSummary(a, b) {
 async function loadClassUpdates() {
   if (!online() || !get().profile.token) return;
   const s = get(); let srv = [], props = [];
-  try { [srv, props] = await Promise.all([api.myClasses(), api.proposals(0)]); } catch { return; }
+  try { [srv, props] = await Promise.all([api.myClasses(Object.values(s.classes || {}).filter(c => c.use).map(c => c.id)), api.proposals(0)]); } catch { return; }
   const ups = [];
   for (const c of srv) {
     const loc = s.classes[c.id];
+    if (loc && c.ade && !loc.use) continue;
+    if (loc && c.ade && c.ver > (loc.ver || 0)) { try { const f = await api.classGet(c.id, true); Object.assign(loc, { code: f.code, name: f.name, groups: f.groups, events: f.events, ver: f.ver }); syncClassToSched(loc); save(); } catch { /* réessaie plus tard */ } continue; }
     if (loc && c.owner !== s.profile.handle && c.ver > (loc.ver || 0)) { const off = props.find(p => p.classId === c.id && p.official); ups.push({ key: 'v' + c.id + ':' + c.ver, type: 'official', classId: c.id, code: c.code, author: c.owner, msg: off?.msg || '', ver: c.ver }); }
   }
   props.filter(p => !p.official && s.classes[p.classId]).forEach(p => ups.push({ key: 'p' + p.id, type: 'prop', classId: p.classId, code: p.code, author: p.author, msg: p.msg, events: p.events, t: p.t }));
@@ -734,23 +778,27 @@ async function joinClassFlow(id) {
 function classEditor(id) {
   const s = get(), me = s.profile.handle, src = id ? s.classes[id] : null;
   const c = src ? structuredClone(src) : { id: null, code: '', name: '', groups: ['A1', 'A2', 'B1', 'B2'], owner: me, ver: 0, events: [], grp: null, use: true };
-  const owner = c.owner === me; let view = 'list', filt = '', cur = null, dirty = false;
-  const draw = sh => {
+  const owner = c.owner === me; let view = 'list', filt = '', cur = null, dirty = false, feeds = {}, feedsDirty = false;
+  if (owner && c.id && online()) api.classFeedsGet(c.id).then(r => { if (feedsDirty) return; r.forEach(f => feeds[f.grp] = f.url); const sh = $('.sheet'); if (sh && view === 'list' && $('#c-code', sh)) { const op = $('#c-adebox', sh)?.open; drawRef(sh); if (op || r.length) { const d = $('#c-adebox', sh); if (d) d.open = true; } } }).catch(() => {});
+  let drawRef;
+  const draw = drawRef = sh => {
     if (view === 'form') return drawForm(sh);
     const list = c.events.filter(e => !filt || e.grp.includes('*') || e.grp.includes(filt)).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
     sh.innerHTML = `<h2>📅 ${c.id ? 'Éditeur · ' + esc(c.code) : 'Nouvelle classe'}</h2><p class="sub">${owner ? 'Fais l\'emploi du temps une seule fois pour toute la classe. Pour chaque cours, choisis quels groupes l\'ont.' : `Classe de @${esc(c.owner)}. Tes modifications restent chez toi, et tu peux les proposer à tes amis de la classe.`}</p><br>
     <div class="grid2"><div class="field"><label>Nom court (repère pour les autres)</label><input id="c-code" value="${esc(c.code)}" placeholder="GCCB1" ${owner ? '' : 'disabled'}></div><div class="field"><label>Description</label><input id="c-name" value="${esc(c.name || '')}" placeholder="Génie civil 1re année" ${owner ? '' : 'disabled'}></div></div>
     <div class="field"><label>Groupes de la classe</label><div class="gchips">${c.groups.map((g, i) => `<span class="gchip on">${esc(g)}${owner ? `<button data-gdel="${i}" aria-label="Retirer">✕</button>` : ''}</span>`).join('')}${owner ? '<input id="c-gadd" class="gadd" placeholder="+ groupe" maxlength="12">' : ''}</div></div>
     <div class="grid2"><div class="field"><label>Mon groupe</label><select id="c-me"><option value="">${owner ? 'Aucun (je vois tout)' : '—'}</option>${c.groups.map(g => `<option ${c.grp === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
-    <label class="opt" style="align-self:end"><input type="checkbox" id="c-use" ${c.use ? 'checked' : ''} style="width:auto"><span><b>Dans mon emploi du temps</b><br><small>Décoche pour juste la créer / la partager.</small></span></label></div>
+    <label class="opt" style="align-self:end"><input type="checkbox" id="c-use" ${c.use ? 'checked' : ''} style="width:auto"><span><b>Actif · dans mon emploi du temps</b><br><small>Décoche pour juste la créer / la partager. Les liens ADE ne sont lus que quand c'est actif.</small></span></label></div>
     <div class="row" style="margin:6px 0 10px;flex-wrap:wrap"><span class="sub">Voir :</span><button class="pill sm ${filt ? '' : 'on'}" data-f="">Tous</button>${c.groups.map(g => `<button class="pill sm ${filt === g ? 'on' : ''}" data-f="${esc(g)}">${esc(g)}</button>`).join('')}</div>
-    <div class="cedlist">${list.map(e => `<button class="cedrow k-${e.kind}" data-ce="${e.id}"><b>${esc(e.title)}</b><span>${evSummary(e)}${e.room ? ' · 📍' + esc(e.room) : ''}</span><i>${esc(scopeLabel(e.grp))}</i></button>`).join('') || `<div class="empty" style="padding:18px"><big>🗓</big>Aucun cours${filt ? ' pour ' + esc(filt) : ''}.<br>Ajoute le premier ou importe tes cours pro.</div>`}</div>
+    <div class="cedlist">${list.map(e => `<button class="cedrow k-${e.kind}" data-ce="${e.id}"><b>${esc(e.title)}</b><span>${evSummary(e)}${e.room ? ' · 📍' + esc(e.room) : ''}</span><i>${e.ade ? '🔗 ' : ''}${esc(scopeLabel(e.grp))}</i></button>`).join('') || `<div class="empty" style="padding:18px"><big>🗓</big>Aucun cours${filt ? ' pour ' + esc(filt) : ''}.<br>Ajoute le premier ou importe tes cours pro.</div>`}</div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="c-add">＋ Ajouter un cours</button><button class="btn ghost sm" id="c-imp">📥 Importer mes cours pro</button></div>
+    ${owner ? `<details class="sec" id="c-adebox"><summary>🔗 Synchro ADE (lien de la fac)${Object.keys(feeds).length ? ' · reliée' : ''}</summary><p class="sub">Colle le lien d'export ADE de chaque groupe : l'emploi du temps se met à jour tout seul pour les membres qui l'ont <b>actif</b> (toutes les 2 h environ). Sur ADE : ouvre le groupe → <b>Exporter vers agenda</b> → toute l'année → générer l'URL.</p>
+      ${c.groups.map(g => `<div class="field"><label>Groupe ${esc(g)}</label><input data-fg="${esc(g)}" value="${esc(feeds[g] || '')}" placeholder="Lien ADE du groupe ${esc(g)}" autocapitalize="off"></div>`).join('')}<div class="field"><label>Ou un seul lien pour toute la classe</label><input data-fg="*" value="${esc(feeds['*'] || '')}" placeholder="facultatif" autocapitalize="off"></div></details>` : ''}
     <hr class="sep">${owner ? `<label class="opt"><input type="checkbox" id="c-not" ${c.id ? 'checked' : ''} style="width:auto"><span><b>🔔 Prévenir les membres</b><br><small>Ils verront « mise à jour disponible » et choisiront de l'appliquer.</small></span></label>` : ''}
     <div class="field"><label>Message (facultatif)</label><input id="c-msg" placeholder="${owner ? 'Ex : salle changée pour le TP' : 'Ex : éval de maths ajoutée pour B1'}"></div>
     <div class="row" style="flex-wrap:wrap">${owner ? `<button class="btn" id="c-save">${c.id ? '💾 Enregistrer' : '✓ Créer la classe'}</button>` : '<button class="btn" id="c-prop">📨 Proposer aux autres</button><button class="btn ghost" id="c-keep">✓ Garder pour moi</button>'}${c.id ? '<button class="btn ghost" id="c-share">📤 Partager dans le fil</button>' : ''}<button class="btn ghost" id="c-x">Fermer</button></div>
     ${c.id ? `<p class="sub" style="margin-top:10px">Code de la classe : <b class="sel">${c.id}</b> (pour la rejoindre sans passer par le fil)</p>` : ''}`;
-    const readHead = () => { if (owner) { c.code = $('#c-code', sh).value.trim().slice(0, 20); c.name = $('#c-name', sh).value.trim().slice(0, 80); } c.grp = $('#c-me', sh).value || null; c.use = $('#c-use', sh).checked; };
+    const readHead = () => { if (owner) { c.code = $('#c-code', sh).value.trim().slice(0, 20); c.name = $('#c-name', sh).value.trim().slice(0, 80); } c.grp = $('#c-me', sh).value || null; c.use = $('#c-use', sh).checked; $$('[data-fg]', sh).forEach(i => { const v = i.value.trim(); if ((feeds[i.dataset.fg] || '') !== v) { feedsDirty = true; if (v) feeds[i.dataset.fg] = v; else delete feeds[i.dataset.fg]; } }); };
     sh.oninput = () => { dirty = true; }; sh.onchange = () => { readHead(); dirty = true; };
     $$('[data-gdel]', sh).forEach(b => b.onclick = () => { readHead(); const g = c.groups[+b.dataset.gdel]; c.groups.splice(+b.dataset.gdel, 1); c.events.forEach(e => { e.grp = e.grp.filter(x => x !== g); if (!e.grp.length) e.grp = ['*']; }); if (c.grp === g) c.grp = null; dirty = true; draw(sh); });
     const ga = $('#c-gadd', sh); if (ga) ga.onkeydown = e => { if (e.key !== 'Enter') return; const g = ga.value.trim().replace(/[^A-Za-z0-9 _.-]/g, '').slice(0, 12); if (!g || c.groups.includes(g)) return; if (c.groups.length >= 16) return toast('16 groupes maximum'); readHead(); c.groups.push(g); dirty = true; draw(sh); setTimeout(() => $('#c-gadd', sh)?.focus(), 30); };
@@ -765,10 +813,12 @@ function classEditor(id) {
       try {
         if (!c.id) { const r = await api.createClass({ code: c.code, name: c.name, groups: c.groups, events: c.events }); c.id = r.id; c.ver = r.ver; if (c.grp) await api.classJoin(c.id, c.grp).catch(() => {}); }
         else { const r = await api.classUpdate(c.id, { code: c.code, name: c.name, groups: c.groups, events: c.events, notify: $('#c-not', sh)?.checked, msg: $('#c-msg', sh).value.trim() }); c.ver = r.ver; if (c.grp) await api.classJoin(c.id, c.grp).catch(() => {}); }
-      } catch (er) { return toast('Enregistrement impossible : ' + er.message); }
+        if (feedsDirty && online()) { const sv2 = $('#c-save', sh); sv2.disabled = true; sv2.textContent = c.use ? '⏳ Lecture d\'ADE…' : '⏳'; const r = await api.classFeedsSet(c.id, feeds, c.use); feedsDirty = false; if (r.n) toast(`🔗 ${r.n} cours lus sur ADE`); }
+        if (c.use && Object.keys(feeds).length) { const f = await api.classGet(c.id, true); Object.assign(c, { events: f.events, ver: f.ver, groups: f.groups }); }
+      } catch (er) { const sv2 = $('#c-save', sh); sv2.disabled = false; sv2.textContent = '💾 Enregistrer'; return toast('Enregistrement impossible : ' + er.message); }
       finishLocal(); dirty = false; Sound.play('success'); toast('✓ ' + c.code + ' enregistrée'); draw(sh);
     };
-    const kp = $('#c-keep', sh); if (kp) kp.onclick = () => { readHead(); finishLocal(); dirty = false; Sound.play('success'); toast('✓ Gardé pour toi'); closeModal(); };
+    const kp = $('#c-keep', sh); if (kp) kp.onclick = async () => { readHead(); if (c.use && c.id && online()) { try { const f = await api.classGet(c.id, true); if (f.ade) Object.assign(c, { events: f.events, ver: f.ver }); } catch { /* hors ligne */ } } finishLocal(); dirty = false; Sound.play('success'); toast('✓ Gardé pour toi'); closeModal(); };
     const pr = $('#c-prop', sh); if (pr) pr.onclick = async () => { readHead(); try { await api.classPropose(c.id, c.events, $('#c-msg', sh).value.trim()); } catch (er) { return toast('Impossible : ' + er.message); } finishLocal(); dirty = false; Sound.play('success'); toast('📨 Proposition envoyée à tes amis de la classe'); closeModal(); };
     const shr = $('#c-share', sh); if (shr) shr.onclick = () => { readHead(); closeModal(); composer('class', c.id); };
   };
@@ -796,6 +846,23 @@ function classEditor(id) {
     const dl = $('#e-del', sh); if (dl) dl.onclick = () => { c.events = c.events.filter(x => x !== cur); dirty = true; view = 'list'; draw(sh); };
   };
   openModal('', draw);
+}
+async function classAdeSheet(id) {
+  const c = get().classes[id]; let cur = []; try { cur = await api.classFeedsGet(id); } catch { /* */ }
+  const val = g => esc(cur.find(f => f.grp === g)?.url || '');
+  openModal(`<h2>🔗 Synchro ADE · ${esc(c.code)}</h2><p class="sub">Colle le lien d'export ADE de chaque groupe. La classe se met à jour toute seule (toutes les 2 h environ) pour <b>tous les membres</b>. Les cours présents dans plusieurs groupes sont mis en commun automatiquement.</p>
+  <ol class="steps"><li>Sur ADE, ouvre le groupe (ex : GC1-TP B1).</li><li>Options → icône <b>Exporter vers agenda</b> → toute l'année → générer l'URL.</li><li>Colle-la ci-dessous, puis recommence pour chaque groupe.</li></ol><br>
+  ${c.groups.map(g => `<div class="field"><label>Groupe ${esc(g)}</label><input data-fg="${esc(g)}" value="${val(g)}" placeholder="Lien ADE du groupe ${esc(g)}" autocapitalize="off"></div>`).join('')}
+  <div class="field"><label>Ou un seul lien pour toute la classe</label><input data-fg="*" value="${val('*')}" placeholder="facultatif" autocapitalize="off"></div>
+  <div class="row" style="flex-wrap:wrap"><button class="btn" id="fd-ok">Enregistrer et lire</button><button class="btn ghost" id="fd-x">Annuler</button></div>`, sh => {
+    $('#fd-x', sh).onclick = closeModal;
+    $('#fd-ok', sh).onclick = async () => {
+      const feeds = {}; $$('[data-fg]', sh).forEach(i => { const v = i.value.trim(); if (v) feeds[i.dataset.fg] = v; });
+      const b = $('#fd-ok', sh); b.disabled = true; b.textContent = '⏳ Lecture d\'ADE…';
+      try { const r = await api.classFeedsSet(id, feeds); const f = await api.classGet(id); Object.assign(c, { events: f.events, ver: f.ver, groups: f.groups }); syncClassToSched(c); save(); Sound.play('success'); toast(r.n ? `✓ ${r.n} cours ADE · mis à jour automatiquement` : 'Synchro ADE retirée'); closeModal(); render(); }
+      catch (er) { b.disabled = false; b.textContent = 'Enregistrer et lire'; toast('Impossible : ' + er.message); }
+    };
+  });
 }
 async function leaveClass(id) {
   const s = get(), c = s.classes[id]; if (!c) return;
@@ -1094,26 +1161,24 @@ function bgSettingsHTML(s) {
 }
 function renderSettings() {
   const P = $('#p-settings'), s = get(), p = s.profile;
-  P.innerHTML = topbar('Réglages') + `<div class="glass panel"><div class="scroll">
-  <div class="feed">
-  <h3>Profil</h3><div class="field"><label>Pseudo</label><input id="s-h" value="${esc(p.handle)}"></div>
-  <div class="field"><label>Rappel des notes rapides</label><select id="s-qm">${[['after-class', 'Après les cours'], ['home', 'Quand je rentre chez moi'], ['time', 'À une heure précise']].map(([k, l]) => `<option value="${k}" ${p.quickMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-  <div class="field"><label>Heure (si pas "après les cours")</label><input id="s-qt" type="time" value="${p.quickTime}"></div>
-  <h3>Coiffeur</h3><div class="field"><label>Dernier passage</label><input id="s-lc" type="date" value="${p.lastCut || ''}"></div><div class="field"><label>Prochain souhaité</label><input id="s-nc" type="date" value="${p.nextCut || ''}"></div>
-  <button class="btn ghost sm" id="s-cut">✂️ J'y suis allé aujourd'hui</button><br><br>
-  <h3>Partage</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="s-sp" ${s.settings.shareProf ? 'checked' : ''} style="width:auto"><span>Autoriser la copie de mon emploi du temps <b>pro</b></span></label>
-  <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-spp" ${s.settings.sharePerso ? 'checked' : ''} style="width:auto"><span>Autoriser la copie de mon emploi du temps <b>perso</b></span></label>
-  <div class="row"><button class="btn ghost sm" data-avatar>📷 Changer ma photo de profil</button></div><br>
-  ${accountHTML(s)}${bgSettingsHTML(s)}<h3>Appareil</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="s-snd" ${s.settings.sound ? 'checked' : ''} style="width:auto"><span>Sons d'interaction</span></label>
-  <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-nt" ${s.settings.notifs ? 'checked' : ''} style="width:auto"><span>Notifications de rappel</span></label>
-  <h3>Serveur Cloudflare</h3><div class="field"><label>URL de ton Worker (vide = mode démo local)</label><input id="s-api" placeholder="https://re-uuind-api.ton-compte.workers.dev" value="${esc(s.settings.apiUrl)}"></div>
-  ${updateHTML()}<div class="row"><button class="btn" id="s-ok">Enregistrer</button><button class="btn ghost" id="s-reset">Tout effacer</button></div></div></div></div>`;
+  const sec = (id, title, sub, html, open) => `<details class="sec" ${open ? 'open' : ''}><summary><b>${title}</b><small>${sub}</small></summary><div class="secb">${html}</div></details>`;
+  P.innerHTML = topbar('Réglages') + `<div class="glass panel"><div class="scroll"><div class="feed">
+  ${sec('acc', '👤 Mon compte', '@' + esc(p.handle) + ' · photo, synchro', `<div class="row" style="margin-bottom:10px"><button data-avatar aria-label="Changer la photo">${avatar({ emoji: p.emoji, avatar: p.avatar }, 'sm')}</button><button class="btn ghost sm" data-avatar>📷 Changer ma photo</button></div><div class="field"><label>Pseudo</label><input id="s-h" value="${esc(p.handle)}"></div>${accountHTML(s).replace('<h3>Compte</h3>', '')}`)}
+  ${sec('rem', '🔔 Rappels', 'notes rapides, coiffeur', `<div class="field"><label>Quand me rappeler les rappels rapides ?</label><select id="s-qm">${[['after-class', 'Après mon dernier cours'], ['home', 'Quand je rentre chez moi'], ['time', 'À une heure précise']].map(([k, l]) => `<option value="${k}" ${p.quickMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <div class="field" id="s-qtw" style="display:${p.quickMode === 'after-class' ? 'none' : 'flex'}"><label>Heure</label><input id="s-qt" type="time" value="${p.quickTime}"></div>
+  <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-nt" ${s.settings.notifs ? 'checked' : ''} style="width:auto"><span>Recevoir les notifications de rappel</span></label>
+  <div class="grid2"><div class="field"><label>✂️ Dernier passage chez le coiffeur</label><input id="s-lc" type="date" value="${p.lastCut || ''}"></div><div class="field"><label>Prochain souhaité</label><input id="s-nc" type="date" value="${p.nextCut || ''}"></div></div>
+  <button class="btn ghost sm" id="s-cut">✂️ J'y suis allé aujourd'hui</button>`)}
+  ${sec('look', '🎨 Apparence et sons', 'couleurs, fond, sons', `${bgSettingsHTML(s).replace(/<h3>[^<]*<\/h3>/, '')}<label class="opt" style="cursor:pointer"><input type="checkbox" id="s-snd" ${s.settings.sound ? 'checked' : ''} style="width:auto"><span>Sons de l'interface</span></label>`)}
+  ${sec('upd', '⬆️ Mise à jour', 'version ' + esc(CONFIG.VERSION), updateHTML().replace('<h3>Mise à jour</h3>', ''))}
+  ${sec('danger', '⚠️ Effacer', 'vider cet appareil', '<p class="sub">Efface toutes les données de cet appareil. Ce qui est synchronisé reste sur ton compte.</p><button class="btn ghost sm" id="s-reset">Tout effacer sur cet appareil</button>')}
+  <button class="btn" id="s-ok" style="margin-top:12px">✓ Enregistrer</button></div></div></div>`;
 }
 const bgSave = () => { const s = get(); s.settings.bg = s.settings.bg || {}; applyBg(); saveNow(); };
-$('#p-settings').addEventListener('change', e => { const t = e.target; if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
+$('#p-settings').addEventListener('change', e => { const t = e.target; if (t.id === 's-qm') { const w = $('#s-qtw'); if (w) w.style.display = t.value === 'after-class' ? 'none' : 'flex'; } if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
 $('#p-settings').addEventListener('click', async e => {
   if (e.target.closest('#upd-check')) return doUpdateCheck(false);
-  if (e.target.closest('#upd-dl')) { if (!updInfo?.url) return; openExternal(updInfo.url); toast(/android/i.test(navigator.userAgent) ? 'Téléchargement lancé dans ton navigateur : ouvre le fichier .apk une fois fini pour installer' : 'Téléchargement lancé : ouvre le fichier une fois fini pour installer'); return; }
+  if (e.target.closest('#upd-dl')) { if (!updInfo?.url) return; return updateSheet(updInfo); openExternal(updInfo.url); toast(/android/i.test(navigator.userAgent) ? 'Téléchargement lancé dans ton navigateur : ouvre le fichier .apk une fois fini pour installer' : 'Téléchargement lancé : ouvre le fichier une fois fini pour installer'); return; }
   if (e.target.closest('#acc-sync')) { await Sync.tick(); const st = $('#acc-st'); if (st) st.textContent = syncLabel(); return toast(Sync.status === 'ok' ? 'Synchronisé ✓' : syncLabel()); }
   if (e.target.closest('#acc-out')) { if (confirm("Se déconnecter ? Les données de cet appareil seront effacées (elles restent sur ton compte).")) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
   if (e.target.closest('#acc-setpw')) { const pw = $('#acc-pw').value; if (pw.length < 6) return toast('6 caractères minimum'); const p = get().profile; p.pwk = await derivePw(p.handle, pw); try { await api.register(p.handle, p.emoji, p.pwk); saveNow(); toast('Mot de passe défini ✓'); renderSettings(); } catch (er) { p.pwk = undefined; toast(er.message); } return; }
@@ -1126,7 +1191,7 @@ $('#p-settings').addEventListener('click', async e => {
   const s = get(), p = s.profile, h = $('#s-h').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
   p.handle = h || p.handle; p.quickMode = $('#s-qm').value; p.quickTime = $('#s-qt').value || '17:00';
   p.lastCut = $('#s-lc').value || null; p.nextCut = $('#s-nc').value || null; ui.cutAvg = null;
-  s.settings.shareProf = $('#s-sp').checked; s.settings.sharePerso = $('#s-spp').checked; s.settings.sound = $('#s-snd').checked; s.settings.notifs = $('#s-nt').checked; s.settings.apiUrl = $('#s-api').value.trim(); 
+  s.settings.sound = $('#s-snd').checked; s.settings.notifs = $('#s-nt').checked; 
   Sound.enabled = s.settings.sound; saveNow(); Sound.play('success'); toast('Réglages enregistrés ✓');
   if (s.settings.notifs && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   await ensureAccount(); syncShare(); renderSettings();
@@ -1165,42 +1230,53 @@ function loginFlow() {
     };
   }, { dismiss: false });
 }
+// Brouillon gardé en mémoire : si le téléphone recharge l'app (sélecteur de photo, appel, mise en veille…), on reprend où on en était
+const OB_KEY = 're-uuind:onboard';
 function onboarding() {
   document.body.classList.add('setup');
-  const p = get().profile, d = { avatar: null, handle: p.handle, emoji: p.emoji, mode: 'after-class', time: '17:00', sex: null, last: '', next: '' };
-  const step1 = () => openModal(`<h2>👋 Bienvenue sur re-uuind</h2><p class="sub">Organise ta vie simplement, et ne rien oublier.</p><br>
-    <div class="field"><label>Choisis un pseudo</label><input id="o-h" value="${esc(d.handle)}" placeholder="ex : lea_42" maxlength="20" autocapitalize="off"></div>
-    <div class="field"><label>Mot de passe (pour retrouver ton compte sur un autre appareil)</label><input id="o-pw" type="password" autocomplete="new-password" placeholder="6 caractères minimum"></div>
-    <div class="field"><label>Ta photo (optionnel) ou un avatar</label><div class="row"><button class="ico" id="o-ph" style="font-size:22px" aria-label="Photo">${d.avatar ? `<img src="${d.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">` : '📷'}</button>${EMOJIS.map(e => `<button class="ico ${d.emoji === e ? 'on' : ''}" data-e="${e}" style="font-size:24px">${e}</button>`).join('')}</div></div><div class="row"><button class="btn" id="o-n">Continuer →</button><button class="btn ghost sm" id="o-login" type="button">J'ai déjà un compte</button></div>`, sh => {
+  const p = get().profile;
+  let d = { step: 1, handle: p.handle || '', emoji: p.emoji || '🙂', mode: 'after-class', time: '17:00', sex: null, last: '', next: '' };
+  try { d = { ...d, ...JSON.parse(localStorage.getItem(OB_KEY) || '{}') }; } catch { /* */ }
+  const keep = () => { try { localStorage.setItem(OB_KEY, JSON.stringify(d)); } catch { /* */ } };
+  const dots = n => `<div class="obdots"><i class="${n === 1 ? 'on' : ''}"></i><i class="${n === 2 ? 'on' : ''}"></i></div>`;
+  const step1 = () => { d.step = 1; keep(); openModal(`${dots(1)}<h2>👋 Bienvenue</h2><p class="sub">Crée ton compte en 10 secondes. Il te permet de retrouver tout sur un autre téléphone ou PC.</p><br>
+    <div class="field"><label>Ton pseudo</label><input id="o-h" value="${esc(d.handle)}" placeholder="ex : lea_42" maxlength="20" autocapitalize="off" autocomplete="username"></div>
+    <div class="field"><label>Mot de passe</label><input id="o-pw" type="password" autocomplete="new-password" placeholder="6 caractères minimum"></div>
+    <div class="field"><label>Ton avatar</label><div class="row" style="flex-wrap:wrap">${EMOJIS.map(e => `<button class="ico ${d.emoji === e ? 'on' : ''}" data-e="${e}" style="font-size:24px">${e}</button>`).join('')}</div><small class="sub">Tu pourras mettre une photo plus tard dans Réglages.</small></div>
+    <button class="btn" id="o-n" style="width:100%">Continuer →</button><button class="btn ghost sm" id="o-login" type="button" style="width:100%;margin-top:8px">J'ai déjà un compte</button>`, sh => {
     $('#o-login', sh).onclick = loginFlow;
-    $('#o-ph', sh).onclick = async () => { const [f] = await pickImages(false); if (!f) return; try { d.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); $('#o-ph', sh).innerHTML = `<img src="${d.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`; Sound.play('pop'); } catch (er) { toast(er.message); } };
-    $$('[data-e]', sh).forEach(b => b.onclick = () => { d.emoji = b.dataset.e; $$('[data-e]', sh).forEach(x => x.classList.toggle('on', x === b)); });
-    $('#o-n', sh).onclick = async () => {
+    $('#o-h', sh).oninput = e => { d.handle = e.target.value; keep(); };
+    $$('[data-e]', sh).forEach(b => b.onclick = () => { d.emoji = b.dataset.e; keep(); $$('[data-e]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+    const btn = $('#o-n', sh); let busy = false;
+    btn.onclick = async () => {
+      if (busy) return;
       const h = $('#o-h', sh).value.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''), pw = $('#o-pw', sh).value; if (h.length < 2) return toast('Pseudo : 2 caractères minimum (lettres, chiffres, _)'); if (pw.length < 6) return toast('Mot de passe : 6 caractères minimum');
-      d.handle = h; d.pwk = await derivePw(h, pw);
-      if (online()) { try { const r = await api.register(h, d.emoji, d.pwk); d.token = r.token; } catch (er) { if (/pris|409|déjà/i.test(er.message)) return toast("Ce pseudo est déjà pris. Si c'est ton compte, touche « J'ai déjà un compte »."); } }
-      step2();
+      busy = true; btn.disabled = true; btn.textContent = '⏳ Création du compte…';
+      try {
+        d.handle = h; d.pwk = await derivePw(h, pw);
+        if (online()) { try { const r = await api.register(h, d.emoji, d.pwk); d.token = r.token; } catch (er) { if (/pris|409|déjà/i.test(er.message)) { busy = false; btn.disabled = false; btn.textContent = 'Continuer →'; return toast("Ce pseudo est déjà pris. Si c'est ton compte, touche « J'ai déjà un compte »."); } } }
+        // le compte est créé : on l'enregistre tout de suite (rien n'est perdu si l'app recharge)
+        Object.assign(p, { handle: d.handle, emoji: d.emoji, pwk: d.pwk, token: d.token || p.token }); saveNow(); keep(); step2();
+      } catch (er) { busy = false; btn.disabled = false; btn.textContent = 'Continuer →'; toast('Problème : ' + (er.message || er)); }
     };
-  }, { dismiss: false });
-  const step2 = () => openModal(`<h2>⚡ Tes notes rapides</h2><p class="sub">Quand veux-tu qu'on te les rappelle ?</p><br>
-    ${[['after-class', '🎒', 'Après les cours', "À la fin de ton dernier cours du jour"], ['home', '🏠', 'Quand je rentre chez moi', 'Tu choisis l\'heure'], ['time', '⏰', 'À une heure précise', 'Tous les jours à la même heure']].map(([k, i, t, sdesc]) => `<button class="opt ${d.mode === k ? 'on' : ''}" data-m="${k}"><big>${i}</big><span><b>${t}</b><br><small>${sdesc}</small></span></button>`).join('')}
-    <div class="field" id="o-tw" style="display:${d.mode === 'after-class' ? 'none' : 'flex'}"><label>Heure</label><input id="o-t" type="time" value="${d.time}"></div><button class="btn" id="o-n">Continuer →</button>`, sh => {
-    $$('[data-m]', sh).forEach(b => b.onclick = () => { d.mode = b.dataset.m; $$('[data-m]', sh).forEach(x => x.classList.toggle('on', x === b)); $('#o-tw', sh).style.display = d.mode === 'after-class' ? 'none' : 'flex'; });
-    $('#o-n', sh).onclick = () => { d.time = $('#o-t', sh).value || '17:00'; step3(); };
-  }, { dismiss: false });
-  const step3 = () => openModal(`<h2>✂️ Coiffeur</h2><p class="sub">Pour te rappeler au bon moment, selon la moyenne des gens comme toi.</p><br>
-    ${[['garçon', '👦'], ['fille', '👧']].map(([k, i]) => `<button class="opt ${d.sex === k ? 'on' : ''}" data-s="${k}"><big>${i}</big><b>${k === 'garçon' ? 'Un garçon' : 'Une fille'}</b></button>`).join('')}
-    <div class="field"><label>Dernière fois chez le coiffeur</label><input id="o-l" type="date" value="${d.last}" max="${iso(new Date())}"></div>
-    <div class="field"><label>Prochaine fois que tu veux y aller</label><input id="o-x" type="date" value="${d.next}"></div><button class="btn" id="o-n">Terminer ✓</button>`, sh => {
-    $$('[data-s]', sh).forEach(b => b.onclick = () => { d.sex = b.dataset.s; $$('[data-s]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+  }, { dismiss: false }); };
+  const step2 = () => { d.step = 2; keep(); openModal(`${dots(2)}<h2>🔔 Tes rappels</h2><p class="sub">Quand veux-tu qu'on te rappelle les petites choses à ne pas oublier ?</p><br>
+    ${[['after-class', '🎒', 'Après mon dernier cours'], ['home', '🏠', 'Quand je rentre chez moi'], ['time', '⏰', 'À une heure précise']].map(([k, i, t]) => `<button class="opt ${d.mode === k ? 'on' : ''}" data-m="${k}"><big>${i}</big><span><b>${t}</b></span></button>`).join('')}
+    <div class="field" id="o-tw" style="display:${d.mode === 'after-class' ? 'none' : 'flex'}"><label>Heure</label><input id="o-t" type="time" value="${d.time}"></div>
+    <details class="sec"><summary><b>✂️ Rappel coiffeur</b><small>facultatif</small></summary><div class="secb">
+    <div class="row">${[['garçon', '👦 Garçon'], ['fille', '👧 Fille']].map(([k, l]) => `<button class="btn ghost sm ${d.sex === k ? 'on' : ''}" data-s="${k}">${l}</button>`).join('')}</div>
+    <div class="field" style="margin-top:8px"><label>Dernière fois chez le coiffeur</label><input id="o-l" type="date" value="${d.last}" max="${iso(new Date())}"></div></div></details>
+    <button class="btn" id="o-n" style="width:100%;margin-top:10px">C'est parti ✓</button>`, sh => {
+    $$('[data-m]', sh).forEach(b => b.onclick = () => { d.mode = b.dataset.m; keep(); $$('[data-m]', sh).forEach(x => x.classList.toggle('on', x === b)); $('#o-tw', sh).style.display = d.mode === 'after-class' ? 'none' : 'flex'; });
+    $$('[data-s]', sh).forEach(b => b.onclick = () => { d.sex = b.dataset.s; keep(); $$('[data-s]', sh).forEach(x => x.classList.toggle('on', x === b)); });
     $('#o-n', sh).onclick = async () => {
-      if (!d.sex) return toast('Choisis garçon ou fille'); d.last = $('#o-l', sh).value; d.next = $('#o-x', sh).value;
-      Object.assign(p, { pwk: d.pwk, token: d.token || p.token, avatar: d.avatar, avatarSynced: false, handle: d.handle, emoji: d.emoji, quickMode: d.mode, quickTime: d.time, sex: d.sex, lastCut: d.last || null, nextCut: d.next || null, onboarded: true });
-      saveNow(); await ensureAccount(); ui.cutAvg = null; const ci = await cutInfo(); document.body.classList.remove('setup'); closeModal(); Sound.play('success');
-      toast(ci ? `Je te rappellerai ~${ci.avg} jours après ton dernier passage ✂️` : 'Tout est prêt ✓'); go(isLand() ? 'home' : 'sched');
+      d.time = $('#o-t', sh).value || '17:00'; d.last = $('#o-l', sh).value;
+      Object.assign(p, { quickMode: d.mode, quickTime: d.time, sex: d.sex, lastCut: d.last || null, onboarded: true });
+      saveNow(); localStorage.removeItem(OB_KEY); document.body.classList.remove('setup'); closeModal(); Sound.play('success'); toast('Tout est prêt ✓');
+      ensureAccount(); go(isLand() ? 'home' : 'sched');
     };
-  }, { dismiss: false });
-  step1();
+  }, { dismiss: false }); };
+  (d.step === 2 && p.pwk ? step2 : step1)();
 }
 
 
@@ -1357,19 +1433,52 @@ async function doUpdateCheck(silent) {
   try {
     updInfo = await checkUpdate();
     if (updInfo.none) { if (r) r.textContent = "Aucune version publiée pour l'instant."; return; }
-    if (updInfo.newer) { if (r) r.innerHTML = `⬆ <b>Version ${esc(updInfo.latest)}</b> disponible.<br><button class="btn sm" id="upd-dl" style="margin-top:8px">⬇ Télécharger et installer</button>`; if (silent) toast(`⬆ Mise à jour ${updInfo.latest} disponible (Réglages)`); }
+    if (updInfo.newer) { if (r) r.innerHTML = `⬆ <b>Version ${esc(updInfo.latest)}</b> disponible.<br><button class="btn sm" id="upd-dl" style="margin-top:8px">⬇ Installer</button>`; if (!silent || get().settings.updSkip !== updInfo.latest) { if (!$('#modal.on') && get().profile.onboarded) updateSheet(updInfo); } }
     else if (r) r.textContent = '✓ Tu as la dernière version.';
   } catch (er) { if (r) r.textContent = er.message; }
+}
+
+// ---------- roue des heures (comme sur iPhone) ----------
+const TW_H = [...Array(24)].map((_, i) => String(i).padStart(2, '0')), TW_M = [...Array(12)].map((_, i) => String(i * 5).padStart(2, '0')), TW_IH = 40;
+function timeWheel(inp) {
+  if (inp.dataset.tw) return; inp.dataset.tw = '1'; inp.style.display = 'none';
+  const w = document.createElement('div'); w.className = 'tw';
+  w.innerHTML = `<div class="twc">${TW_H.map(x => `<div>${x}</div>`).join('')}</div><b>:</b><div class="twc">${TW_M.map(x => `<div>${x}</div>`).join('')}</div>`;
+  inp.after(w);
+  const [ch, cm] = w.querySelectorAll('.twc');
+  const idx = c => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / TW_IH)));
+  const paint = () => [ch, cm].forEach(c => { const i = idx(c); [...c.children].forEach((d, j) => d.classList.toggle('on', j === i)); });
+  const place = () => { const [h, m] = (inp.value || '08:00').split(':').map(Number); ch.scrollTop = (h || 0) * TW_IH; cm.scrollTop = (Math.round((m || 0) / 5) % 12) * TW_IH; paint(); };
+  let t;
+  const settle = () => { paint(); clearTimeout(t); t = setTimeout(() => { const v = TW_H[idx(ch)] + ':' + TW_M[idx(cm)]; if (inp.value !== v) { inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); } }, 140); };
+  ch.addEventListener('scroll', settle, { passive: true }); cm.addEventListener('scroll', settle, { passive: true });
+  [ch, cm].forEach(c => c.addEventListener('click', e => { const i = [...c.children].indexOf(e.target); if (i >= 0) c.scrollTo({ top: i * TW_IH, behavior: 'smooth' }); }));
+  requestAnimationFrame(place);
+}
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches?.('input[type=time]')) timeWheel(n); n.querySelectorAll?.('input[type=time]').forEach(timeWheel); }))).observe(document.body, { childList: true, subtree: true });
+
+// ---------- mise à jour : proposée toute seule au lancement ----------
+function updateSheet(u) {
+  const android = /android/i.test(navigator.userAgent), win = !android && isTauri() && /windows/i.test(navigator.userAgent);
+  openModal(`<h2>⬆️ Nouvelle version ${esc(u.latest)}</h2><p class="sub">Tu as la version ${esc(u.current)}.</p>${u.notes ? `<p style="margin:8px 0;white-space:pre-wrap">${esc(u.notes.slice(0, 300))}</p>` : ''}
+  ${android ? '<ol class="steps"><li>Touche <b>Installer</b> : le téléchargement démarre.</li><li>Ouvre le fichier <b>re-uuind-android.apk</b> quand il est fini (notification ou dossier Téléchargements).</li><li>Touche <b>Mettre à jour</b>. Tes données sont gardées.</li></ol>' : win ? '<p class="sub">L\'app se ferme, s\'installe toute seule puis se rouvre (environ 20 secondes).</p>' : ''}
+  <div class="row" style="margin-top:12px"><button class="btn" id="up-go">⬇ Installer</button><button class="btn ghost" id="up-no">Plus tard</button></div>`, sh => {
+    $('#up-no', sh).onclick = () => { get().settings.updSkip = u.latest; saveNow(); closeModal(); };
+    $('#up-go', sh).onclick = async () => {
+      if (win) { try { $('#up-go', sh).textContent = '⏳ Installation…'; await window.__TAURI__.core.invoke('install_update', { url: u.url }); return; } catch (er) { toast('Installation auto impossible, téléchargement manuel…'); } }
+      openExternal(u.url); if (!android) toast('Téléchargement lancé : ouvre le fichier une fois fini pour installer');
+    };
+  });
 }
 
 // ---------- démarrage ----------
 (async function init() {
   S.load(); Sound.enabled = get().settings.sound; Sound.init(); applyBg();
   go(isLand() && get().profile.onboarded ? 'home' : 'sched');
-  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => ui.tab === 'sched' && renderSched()); setInterval(() => { if (!document.hidden) loadClassUpdates(); }, 120000); }
+  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => ui.tab === 'sched' && renderSched()); syncIcs(); setInterval(() => { if (!document.hidden) { loadClassUpdates(); syncIcs(); } }, 120000); }
   tick(); setInterval(tick, 30000);
   Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
-  { const last = +localStorage.getItem('re-uuind:updchk') || 0; if ((CONFIG.REPO || get().settings.repo) && Date.now() - last > 864e5) { localStorage.setItem('re-uuind:updchk', Date.now()); setTimeout(() => doUpdateCheck(true), 4000); } }
+  { const last = +localStorage.getItem('re-uuind:updchk') || 0; if ((CONFIG.REPO || get().settings.repo) && Date.now() - last > 3 * 3600e3) { localStorage.setItem('re-uuind:updchk', Date.now()); setTimeout(() => doUpdateCheck(true), 4000); } }
   const beat = () => { if (!document.hidden && online() && get().profile.token) api.ping().catch(() => {}); }; beat(); setInterval(beat, 60000); document.addEventListener('visibilitychange', beat);
   if ('Notification' in window && Notification.permission === 'default' && get().profile.onboarded) { /* demandé dans Réglages */ }
   window.addEventListener('beforeunload', saveNow);

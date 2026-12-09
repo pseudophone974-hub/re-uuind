@@ -28,3 +28,4 @@ CREATE TABLE IF NOT EXISTS props(id TEXT PRIMARY KEY, class_id TEXT, author TEXT
 CREATE INDEX IF NOT EXISTS props_c ON props(class_id, t);
 CREATE TABLE IF NOT EXISTS cnotes(id TEXT PRIMARY KEY, class_id TEXT, scope TEXT, event_key TEXT, user TEXT, t INTEGER, text TEXT);
 CREATE INDEX IF NOT EXISTS cnotes_c ON cnotes(class_id, t);
+CREATE TABLE IF NOT EXISTS cfeeds(class_id TEXT, grp TEXT, url TEXT, tz TEXT, t INTEGER, PRIMARY KEY(class_id, grp));

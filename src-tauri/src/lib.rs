@@ -111,12 +111,44 @@ fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Mise à jour automatique sur Windows : télécharge l'installeur, l'installe sans fenêtre puis relance l'app.
+/// (Sur Android, l'installation passe obligatoirement par l'utilisateur : le JS ouvre le téléchargement.)
+#[tauri::command]
+fn install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("adresse de mise à jour refusée".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let q = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "$ErrorActionPreference='Stop'; Start-Sleep -Seconds 2; $f=Join-Path $env:TEMP 're-uuind-setup.exe'; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile $f; Start-Process -FilePath $f -ArgumentList '/S' -Wait; Start-Process -FilePath '{}'",
+            q(&url),
+            q(&exe.display().to_string())
+        );
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("installation automatique non disponible sur cet appareil".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![open_original, save_file, open_path])
+        .invoke_handler(tauri::generate_handler![open_original, save_file, open_path, install_update])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de re-uuind");
 }

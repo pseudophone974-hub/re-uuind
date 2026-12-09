@@ -17,13 +17,58 @@ function cleanClassEvents(list, groups) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 600).map(e => {
     let g = Array.isArray(e.grp) ? e.grp.filter(x => x === '*' || groups.includes(x)) : ['*']; if (!g.length || g.includes('*')) g = ['*'];
-    return { id: clip(e.id, 24) || rid(), title: clip(e.title, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : null, start: clip(e.start, 5), end: clip(e.end, 5), repeat: ['weekly', 'monthly', 'yearly', 'none'].includes(e.repeat) ? e.repeat : 'none', kind: ['cours', 'eval', 'event'].includes(e.kind) ? e.kind : 'cours', room: clip(e.room, 40), grp: g };
+    return { id: clip(e.id, 24) || rid(), title: clip(e.title, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : null, start: clip(e.start, 5), end: clip(e.end, 5), repeat: ['weekly', 'monthly', 'yearly', 'none'].includes(e.repeat) ? e.repeat : 'none', kind: ['cours', 'eval', 'event'].includes(e.kind) ? e.kind : 'cours', room: clip(e.room, 40), grp: g, ...(e.ade ? { ade: 1 } : {}) };
   }).filter(e => e.title && e.date);
 }
 const scopeStr = (scope, groups) => { const g = (Array.isArray(scope) ? scope : []).filter(x => groups.includes(x)); return !g.length || scope.includes('*') ? '*' : ',' + g.join(',') + ','; };
 function cleanSchedule(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_SCHEDULE).map(e => ({ id: clip(e.id, 20) || rid(), cat: 'pro', title: clip(e.title, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : null, start: clip(e.start, 5), end: clip(e.end, 5), repeat: ['weekly', 'monthly', 'yearly', 'none'].includes(e.repeat) ? e.repeat : 'weekly', need: clip(e.need, 60) })).filter(e => e.title && e.date);
+}
+
+// ---- emplois du temps de la fac (ADE, Hyperplanning, Google Agenda…) au format iCal ----
+async function fetchIcs(u) {
+  let x; try { x = new URL(u); } catch { throw Object.assign(new Error('Lien invalide'), { status: 400 }); }
+  if (x.protocol !== 'https:' && x.protocol !== 'http:') throw Object.assign(new Error('Lien invalide'), { status: 400 });
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(x.hostname)) throw Object.assign(new Error('Lien refusé'), { status: 400 });
+  const r = await fetch(x.href, { headers: { 'user-agent': 're-uuind/1.0 (calendrier)' }, cf: { cacheTtl: 600 } });
+  if (!r.ok) throw Object.assign(new Error('Le site de la fac a répondu ' + r.status), { status: 502 });
+  const t = await r.text(); if (!t.includes('BEGIN:VCALENDAR')) throw Object.assign(new Error("Ce lien ne renvoie pas un emploi du temps (iCal)"), { status: 422 });
+  return t.slice(0, 3e6);
+}
+function icsEvents(txt, tz) {
+  const lines = txt.replace(/\r/g, '').replace(/\n[ \t]/g, '').split('\n'), out = []; let cur = null;
+  const fmt = new Intl.DateTimeFormat('fr-CA', { timeZone: tz || 'Indian/Reunion', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dt = v => { const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/); if (!m) return null;
+    if (m[7]) { const p = Object.fromEntries(fmt.formatToParts(new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]))).map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }; }
+    return { date: `${m[1]}-${m[2]}-${m[3]}`, time: m[4] ? `${m[4]}:${m[5]}` : '' }; };
+  const un = v => v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+  for (const l of lines) {
+    if (l === 'BEGIN:VEVENT') cur = {}; else if (l === 'END:VEVENT') { if (cur?.s && cur.title) out.push(cur); cur = null; }
+    else if (cur) { const i = l.indexOf(':'); if (i < 0) continue; const name = l.slice(0, i).split(';')[0], v = l.slice(i + 1);
+      if (name === 'SUMMARY') cur.title = un(v); else if (name === 'LOCATION') cur.room = un(v); else if (name === 'DTSTART') cur.s = dt(v); else if (name === 'DTEND') cur.e = dt(v); }
+  }
+  return out.slice(0, 2000).map(e => ({ title: e.title.slice(0, 60), date: e.s.date, start: e.s.time, end: e.e && e.e.date === e.s.date ? e.e.time : '', room: (e.room || '').slice(0, 40) }));
+}
+const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+// relit les liens ADE d'une classe (au plus toutes les 2 h) et met la classe à jour pour tous ses membres
+async function refreshClassFeeds(DB, cid, force) {
+  const feeds = (await DB.prepare('SELECT grp,url,tz,t FROM cfeeds WHERE class_id=?').bind(cid).all()).results; if (!feeds.length) return null;
+  if (!force && feeds.every(f => f.t > Date.now() - 2 * 3600e3)) return null;
+  const c = await DB.prepare('SELECT groups,data FROM classes WHERE id=?').bind(cid).first(); if (!c) return null;
+  const all = new Map(); let errMsg = '';
+  for (const f of feeds) {
+    try { for (const e of icsEvents(await fetchIcs(f.url), f.tz)) { const k = e.title + '|' + e.date + '|' + e.start; const o = all.get(k); if (o) { if (!o.grp.includes('*')) o.grp = f.grp === '*' ? ['*'] : [...new Set([...o.grp, f.grp])]; } else all.set(k, { ...e, grp: [f.grp] }); } }
+    catch (er) { errMsg = er.message; }
+  }
+  await DB.prepare('UPDATE cfeeds SET t=? WHERE class_id=?').bind(Date.now(), cid).run();
+  if (errMsg && !all.size) return { error: errMsg };
+  const groups = JSON.parse(c.groups), old = JSON.parse(c.data), manual = old.filter(e => !e.ade);
+  const ade = [...all.values()].map(e => ({ id: 'a' + hash(e.title + e.date + e.start), title: e.title, date: e.date, start: e.start, end: e.end, repeat: 'none', kind: /exam|[ée]val|contr[ôo]le|\bDS\b|\bCC\b|partiel/i.test(e.title) ? 'eval' : 'cours', room: e.room, grp: e.grp.includes('*') || groups.every(g => e.grp.includes(g)) ? ['*'] : e.grp.filter(g => groups.includes(g)), ade: 1 }));
+  const sig = x => JSON.stringify(x.filter(e => e.ade).map(e => [e.id, e.end, e.room, e.grp.join()]).sort());
+  if (sig(old) === sig(ade)) return { changed: false, n: ade.length };
+  await DB.prepare('UPDATE classes SET data=?,ver=ver+1,t=? WHERE id=?').bind(JSON.stringify([...manual, ...ade]), Date.now(), cid).run();
+  return { changed: true, n: ade.length };
 }
 
 export default {
@@ -168,12 +213,31 @@ export default {
       }
       if (path === '/me/classes' && m === 'GET') {
         const who = need();
-        const r = await DB.prepare(`SELECT c.id,c.code,c.name,c.groups,c.owner,c.ver,c.t,m.grp FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=? ORDER BY c.t DESC`).bind(who, who, who).all();
-        return json(r.results.map(c => ({ ...c, groups: JSON.parse(c.groups) })));
+        const q = () => DB.prepare(`SELECT c.id,c.code,c.name,c.groups,c.owner,c.ver,c.t,m.grp,(SELECT COUNT(*) FROM cfeeds f WHERE f.class_id=c.id) ade FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=? ORDER BY c.t DESC`).bind(who, who, who).all();
+        let r = await q(); const on = new Set((url.searchParams.get('on') || '').split(',').filter(Boolean)); const ad = r.results.filter(c => c.ade && on.has(c.id));
+        if (ad.length) { let ch = false; for (const c of ad.slice(0, 5)) { const x = await refreshClassFeeds(DB, c.id).catch(() => null); if (x?.changed) ch = true; } if (ch) r = await q(); }
+        return json(r.results.map(c => ({ ...c, groups: JSON.parse(c.groups), ade: c.ade > 0 })));
+      }
+      if (path === '/ics' && m === 'GET') { need(); return new Response(await fetchIcs(url.searchParams.get('url') || ''), { headers: { ...CORS, 'content-type': 'text/calendar; charset=utf-8' } }); }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/feeds$/)) && m === 'GET') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who) return err('Réservé au créateur', 403);
+        return json((await DB.prepare('SELECT grp,url,t FROM cfeeds WHERE class_id=?').bind(c.id).all()).results);
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/feeds$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who) return err('Seul le créateur peut relier la classe à ADE', 403);
+        const feeds = Object.entries(body.feeds || {}).filter(([g, u]) => (g === '*' || c.groups.includes(g)) && /^https?:\/\//.test(u || '')).slice(0, 17);
+        await DB.prepare('DELETE FROM cfeeds WHERE class_id=?').bind(c.id).run();
+        for (const [g, u] of feeds) await DB.prepare('INSERT INTO cfeeds VALUES(?,?,?,?,0)').bind(c.id, g, clip(u, 800), clip(body.tz, 40) || 'Indian/Reunion').run();
+        if (!feeds.length) { await DB.prepare('UPDATE classes SET data=?,ver=ver+1 WHERE id=?').bind(JSON.stringify(c.events.filter(e => !e.ade)), c.id).run(); return json({ ok: true, n: 0 }); }
+        if (body.read === false) return json({ ok: true, n: 0 });
+        const r = await refreshClassFeeds(DB, c.id, true); if (r?.error) return err(r.error, 502);
+        return json({ ok: true, n: r?.n || 0 });
       }
       if ((mt = path.match(/^\/classes\/([a-z0-9]+)$/)) && m === 'GET') {
+        if (url.searchParams.get('sync')) await refreshClassFeeds(DB, clip(mt[1], 16)).catch(() => {});
         const who = need(), c = await classOf(mt[1]); const n = await DB.prepare('SELECT COUNT(*) c FROM members WHERE class_id=?').bind(c.id).first();
-        return json({ ...c, members: n.c, myGrp: await memberOf(c.id, who) || null, mine: c.owner === who });
+        const fd = await DB.prepare('SELECT COUNT(*) c FROM cfeeds WHERE class_id=?').bind(c.id).first();
+        return json({ ...c, members: n.c, myGrp: await memberOf(c.id, who) || null, mine: c.owner === who, ade: fd.c > 0 });
       }
       if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/update$/)) && m === 'POST') {
         const who = need(), c = await classOf(mt[1]); if (c.owner !== who) return err('Seul le créateur peut publier la version officielle — propose plutôt la modification', 403);
