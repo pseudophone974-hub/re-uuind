@@ -5,9 +5,9 @@ import { api, online } from './api.js';
 import { Sync } from './cloud.js';
 import { Sound } from './sound.js';
 import { $, $$, esc, ui, ctx, toast, openModal, closeModal, pickSheet, confirmSheet, isOpen, fmtDate, DAYS, hhmm, timeAgo, subjectColor, scopeLabel, MONTHS } from './kit.js';
-import { dayEvents, dayNotes, nextUp, rel, pendingQuick, addQuick, doneQuick, tick, myClasses, pollFor, notesFor, loadClassUpdates, loadClassFeed, loadAnn, annCache, annUnread, cutInfo, cutDone, parseICS, syncIcs, ensureAccount, dismissLog } from './data.js';
+import { migrate11, dayEvents, dayNotes, nextUp, rel, pendingQuick, addQuick, doneQuick, tick, myClasses, pollFor, notesFor, loadClassUpdates, loadClassFeed, loadAnn, annCache, annUnread, cutInfo, cutDone, parseICS, syncIcs, ensureAccount, dismissLog } from './data.js';
 import { renderSport, bindSport } from './sport.js';
-import { renderMsg, bindMsg, msgBadge, pollInbox, startMsgPolling, askGroups, openAnnouncements } from './social.js';
+import { loadReqs, renderMsg, bindMsg, msgBadge, pollInbox, startMsgPolling, askGroups, openAnnouncements } from './social.js';
 import { renderMe, bindMe, onboarding } from './me.js';
 import { initPlatform } from './platform.js';
 
@@ -64,7 +64,7 @@ function renderToday() {
   if (next) {
     const e = next.e, room = String(e.need || '').replace(/^📍\s*/, '');
     hero = `<button class="hero ev-h" data-ev="${esc(e.id)}" data-date="${iso(next.d)}" style="width:100%;text-align:left"><small>Prochain cours · ${rel(next.i)}</small><h2>${esc(e.title)}</h2><div class="mt"><span class="chip">🕗 ${e.start}${e.end ? ' – ' + e.end : ''}</span>${room ? `<span class="chip">📍 ${esc(room)}</span>` : ''}${next.i ? `<span class="chip">${fmtDate(iso(next.d))}</span>` : ''}</div></button>`;
-  } else hero = `<div class="hero"><small>Prochain cours</small><h2>Rien de prévu 🎉</h2><small>Ajoute ta classe ou tes cours dans l'onglet Agenda.</small></div>`;
+  } else hero = `<div class="hero"><small>Prochain cours</small><h2>Rien de prévu 🎉</h2><small>Rejoins ta classe dans Messages, puis synchronise ton emploi du temps.</small></div>`;
   P.innerHTML = `<div class="head"><div><h1>${greet}${me.handle ? ' ' + esc(me.handle) : ''}</h1><span class="sub">${fmtDate(today)}</span></div><div class="grow"></div><button class="ibtn" data-search aria-label="Rechercher">🔍</button></div>
   ${ui.classUps.length ? `<button class="banner" data-ups>🔔 Ton emploi du temps a changé <span class="grow"></span>Voir ›</button>` : ''}
   ${imp.map(a => `<button class="banner bad" data-ann="${a.id}">📢 <span><b>${esc(a.code)}</b> · ${esc(a.title || a.text.slice(0, 70))}</span><span class="grow"></span>›</button>`).join('')}
@@ -205,13 +205,13 @@ bindSport(); bindMsg(); bindMe();
 // ---------- démarrage ----------
 async function loadAll() {
   cutInfo().then(render); loadAnn().then(() => ui.tab === 'today' && render());
-  loadClassFeed().then(() => render());
+  loadReqs().then(() => ctx.renderTabs());
   loadClassUpdates().then(() => { render(); askGroups(); });
   syncIcs(); pollInbox();
 }
 ctx.loadAll = loadAll; ctx.applyTheme = applyTheme;
 (function init() {
-  S.load(); Sound.enabled = get().settings.sound; Sound.init(); applyTheme(); annCache();
+  S.load(); migrate11(); Sound.enabled = get().settings.sound; Sound.init(); applyTheme(); annCache();
   go('today');
   if (!get().profile.onboarded) onboarding(); else { ensureAccount().then(loadAll); }
   tick(); setInterval(tick, 30000);

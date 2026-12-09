@@ -65,12 +65,16 @@ export async function tick() {
 // ---------- classes ----------
 export const myClasses = () => Object.values(get().classes || {});
 export const evOfGroup = (c, g = c.grp) => (c.events || []).filter(e => !g || e.grp.includes('*') || e.grp.includes(g));
-export function syncClassToSched(c) {
-  const s = get(), src = 'class:' + c.id;
-  s.events = s.events.filter(e => e.source !== src);
-  if (c.use && c.id) evOfGroup(c).forEach(e => s.events.push({ id: 'c' + c.id.slice(0, 6) + e.id, cat: 'pro', title: e.title, date: e.date, start: e.start, end: e.end, repeat: e.repeat, kind: e.kind === 'cours' ? '' : e.kind, need: e.room || '', source: src, cgrp: e.grp }));
+export function syncClassToSched(c) { const s = get(); s.events = s.events.filter(e => e.source !== 'class:' + c.id); }
+// 1.1 : l'emploi du temps pro ne vient plus que du lien du groupe → on repart à zéro une seule fois
+export function migrate11() {
+  const s = get(); if (s.v11) return; s.v11 = 1; s.classes = {}; s.events = s.events.filter(e => e.source !== 'ics' && !String(e.source || '').startsWith('class:')); delete s.settings.ics;
+  for (const k of Object.keys(s.chat?.convs || {})) if (k.startsWith('ch:')) delete s.chat.convs[k]; s.classLog = []; saveNow();
 }
-const evSummary = e => { const d = parse(e.date); return `${DAYS[(d.getDay() + 6) % 7]} ${d.getDate()}/${d.getMonth() + 1}${e.start ? ' · ' + e.start + (e.end ? '–' + e.end : '') : ''}`; };
+export async function applyGroupLink(url) {
+  const s = get(); s.events = s.events.filter(e => e.source !== 'ics' && !String(e.source || '').startsWith('class:')); s.settings.ics = { url, t: 0 }; save();
+  return syncIcs(true);
+}
 export function diffSummary(a, b) {
   const k = e => e.title + '|' + e.date + '|' + e.start, A = new Map(a.map(e => [e.id, e])), B = new Map(b.map(e => [e.id, e])), out = [];
   b.forEach(e => { const o = A.get(e.id); if (!o) out.push(`＋ ${e.title} · ${evSummary(e)}`); else if (k(o) !== k(e) || o.end !== e.end || o.kind !== e.kind || o.room !== e.room || o.grp.join() !== e.grp.join()) out.push(`✎ ${e.title} → ${evSummary(e)}`); });
@@ -79,19 +83,9 @@ export function diffSummary(a, b) {
 }
 export async function loadClassUpdates() {
   if (!online() || !get().profile.token) return;
-  const s = get(); let srv; try { srv = await api.myClasses(myClasses().filter(c => c.use).map(c => c.id)); } catch { return; }
-  for (const c of srv) {
-    const loc = s.classes[c.id]; if (!loc) continue; loc.jcode = c.jcode || loc.jcode;
-    if (c.ver > (loc.ver || 0)) {
-      try {
-        const f = await api.classGet(c.id, true), mine = (f.groups || []).includes(loc.grp) || !loc.grp, lines = diffSummary(evOfGroup({ events: loc.events, grp: loc.grp }), evOfGroup({ events: f.events, grp: loc.grp }));
-        Object.assign(loc, { code: f.code, name: f.name, groups: f.groups, events: f.events, ver: f.ver, owner: f.owner }); syncClassToSched(loc);
-        if (lines.length && mine && loc.use) { s.classLog = [{ key: c.id + ':' + f.ver, code: f.code, lines, t: Date.now() }, ...(s.classLog || [])].slice(0, 20); }
-        save();
-      } catch { /* on réessaiera */ }
-    }
-  }
-  ui.classUps = (s.classLog || []).filter(x => !(s.dismissed || []).includes(x.key));
+  const s = get(); let srv; try { srv = await api.myClasses(); } catch { return; }
+  const next = {}; for (const c of srv) { const o = s.classes[c.id] || {}; next[c.id] = { ...o, id: c.id, code: c.code, name: c.name, groups: c.groups, owner: c.owner, grp: c.grp || '', kind: c.kind, nm: c.nm, jcode: c.jcode || o.jcode || '' }; }
+  s.classes = next; ui.classUps = []; save();
 }
 export function dismissLog(key) { const s = get(); s.dismissed = [...(s.dismissed || []).slice(-100), key]; ui.classUps = ui.classUps.filter(x => x.key !== key); save(); }
 export async function loadClassFeed() { if (!online() || !get().profile.token) return; try { ui.cfeed = await api.classFeed(); } catch { /* */ } }

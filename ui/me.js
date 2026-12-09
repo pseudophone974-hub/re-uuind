@@ -5,7 +5,7 @@ import { derivePw, Sync, CONFIG } from './cloud.js';
 import { Sound } from './sound.js';
 import { $, $$, esc, ui, ctx, toast, openModal, closeModal, confirmSheet, pickImages, fileToDataUrl, avatarHTML, timeAgo, isTauri } from './kit.js';
 import { myClasses, ensureAccount, syncIcs, cutDone, cutInfo } from './data.js';
-import { classesSheet, joinSheet, createClassSheet, friendsSheet, loadFriends, addFriendSheet } from './social.js';
+import { classesSheet, joinSheet, createClassSheet, friendsSheet, loadFriends, addFriendSheet, searchSheet, classSheet, gLabel, nodesOf } from './social.js';
 import { updInfo, doUpdateCheck, updateSheet } from './platform.js';
 
 const EMOJIS = ['🙂', '😎', '🦊', '🐸', '🐙', '🦄', '🐼', '🐱', '🌸', '⚡', '🔥', '🎧'];
@@ -14,21 +14,27 @@ const syncLabel = () => ({ idle: 'en attente', sync: 'synchronisation…', ok: '
 const li = (id, ic, t, sub, extra = '') => `<button class="li" id="${id}"><span class="ic">${ic}</span><span class="tx"><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span>${extra}<span class="go">›</span></button>`;
 
 export function renderMe() {
-  const P = $('#p-me'), s = get(), p = s.profile, cls = myClasses(), on = online() && p.token;
+  const P = $('#p-me'), s = get(), p = s.profile, cls = myClasses(), on = online() && p.token, ics = s.settings.ics;
   P.innerHTML = `<div class="head"><h1>Moi</h1></div>
-  <div class="card me"><button data-avatar aria-label="Changer ma photo">${avatarHTML(p, 'big')}</button><div><h2>@${esc(p.handle || 'invité')}</h2><span class="sub">${on ? `☁️ Compte en ligne · ${syncLabel()}` : online() ? 'Non connecté' : '🧪 Mode démo (sur cet appareil)'}</span></div></div>
-  <div class="stitle">Mon école</div><div class="list">${li('m-cls', '🏫', 'Mes classes', cls.length ? cls.map(c => esc(c.code)).join(', ') : 'Rejoindre ou créer ma classe')}${li('m-fr', '👥', 'Mes amis', 'Ajouter avec un code ami')}${li('m-ics', '🔗', 'Mon emploi du temps perso', s.settings.ics?.url ? `Lien ADE actif · ${s.settings.ics.n || 0} cours` : 'Si tu n\'as pas de classe : colle ton lien ADE')}</div>
-  <div class="stitle">Réglages</div><div class="list">${li('m-look', '🎨', 'Apparence', 'Clair, sombre, couleur')}${li('m-rem', '⏰', 'Rappels et notifications', 'Ce soir à ' + (s.settings.evening || '18:30'))}${li('m-cut', '✂️', 'Rappel coiffeur', p.lastCut ? 'Dernière fois : ' + p.lastCut : 'Facultatif')}</div>
-  <div class="stitle">Compte</div><div class="list">${li('m-acc', '🔐', 'Compte et synchronisation', on ? syncLabel() : 'Se connecter')}${li('m-upd', '⬆️', 'Version et mises à jour', 'Version ' + esc(CONFIG.VERSION))}</div>
+  <div class="card me2"><div class="mban" data-banner style="${p.banner ? `background-image:url(${p.banner})` : ''}"><span class="chip">🖼 Bannière</span></div><div class="mrow2"><button data-avatar aria-label="Changer ma photo">${avatarHTML(p, 'big')}</button><div><h2>@${esc(p.handle || 'invité')}</h2><span class="sub">${on ? `☁️ ${syncLabel()}` : online() ? 'Non connecté' : '🧪 Mode démo'}</span></div></div></div>
+  <div class="stitle">Mon groupe</div><div class="list">${cls.map(c => `<button class="li" data-cls="${c.id}"><span class="ic">${c.kind === 'project' ? '👥' : '🏫'}</span><span class="tx"><b>${esc(c.code)}</b><small>${c.kind === 'project' ? 'Groupe de discussion' : c.grp ? esc(gLabel(c.grp)) : c.groups?.length ? 'Choisis ton groupe' : 'Classe'}</small></span><span class="go">›</span></button>`).join('')}${li('m-find', '🔎', cls.length ? 'Trouver une autre classe' : 'Trouver ma classe', 'Chercher par nom ou avec un code')}${li('m-new', '➕', 'Créer une classe ou un groupe', 'Sous-groupes ou discussion de projet')}</div>
+  <div class="stitle">Mon emploi du temps pro</div><div class="list">${li('m-sched', '📅', ics?.url ? `Synchronisé · ${ics.n || 0} cours` : 'Pas encore synchronisé', ics?.url ? 'Ouvre ton groupe pour changer le lien' : 'Ouvre le groupe le plus précis de ta classe → bouton « Mon emploi du temps »')}</div>
+  <div class="stitle">Mes amis</div><div class="list">${li('m-fr', '👥', 'Mes amis', 'Ajouter avec un code ami')}</div>
+  <div class="stitle">Réglages</div><div class="list">${li('m-look', '🎨', 'Apparence', 'Clair, sombre, couleur')}${li('m-rem', '⏰', 'Rappels et notifications', 'Ce soir à ' + (s.settings.evening || '18:30'))}${li('m-cut', '✂️', 'Rappel coiffeur', p.lastCut ? 'Dernière fois : ' + p.lastCut : 'Facultatif')}${li('m-acc', '🔐', 'Compte et synchronisation', on ? syncLabel() : 'Se connecter')}${li('m-upd', '⬆️', 'Version et mises à jour', 'Version ' + esc(CONFIG.VERSION))}</div>
   <p class="sub" style="text-align:center;margin-top:18px">re-uuind ${esc(CONFIG.VERSION)} · tes données restent privées</p>`;
+  if (on && !p.bannerLoaded) { p.bannerLoaded = true; api.user(p.handle).then(u => { if (u.banner && u.banner !== p.banner) { p.banner = u.banner; saveNow(); renderMe(); } }).catch(() => {}); }
 }
 export function bindMe() {
   $('#p-me').addEventListener('click', e => {
     const t = e.target, id = t.closest('[id]')?.id;
+    if (t.closest('[data-banner]')) return changeBanner();
     if (t.closest('[data-avatar]')) return changeAvatar();
-    ({ 'm-cls': classesSheet, 'm-fr': () => online() && get().profile.token ? friendsSheet() : toast('Disponible avec le compte en ligne'), 'm-ics': icsSheet, 'm-look': lookSheet, 'm-rem': remSheet, 'm-cut': cutSheet, 'm-acc': accSheet, 'm-upd': updSheet })[id]?.();
+    const cl = t.closest('[data-cls]'); if (cl) return classSheet(cl.dataset.cls);
+    if (id === 'm-sched') { const c = myClasses().find(x => x.kind !== 'project' && x.grp && x.groups.includes(x.grp)); if (!c) return toast('Choisis d\'abord ton groupe le plus précis dans ta classe'); ui.conv = `ch:${c.id}-${nodesOf(c.groups).indexOf(c.grp)}`; return ctx.go('msg'); }
+    ({ 'm-find': () => searchSheet(), 'm-new': createClassSheet, 'm-fr': () => online() && get().profile.token ? friendsSheet() : toast('Disponible avec le compte en ligne'), 'm-look': lookSheet, 'm-rem': remSheet, 'm-cut': cutSheet, 'm-acc': accSheet, 'm-upd': updSheet })[id]?.();
   });
 }
+async function changeBanner() { const [f] = await pickImages(false); if (!f) return; try { const p = get().profile; p.banner = await fileToDataUrl(f, 800, 0.72, false, 150000); saveNow(); if (online() && p.token) await api.setBanner(p.banner); Sound.play('success'); renderMe(); } catch (er) { toast(er.message); } }
 async function changeAvatar() { const [f] = await pickImages(false); if (!f) return; try { const p = get().profile; p.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); p.avatarSynced = false; saveNow(); Sound.play('success'); await ensureAccount(); ctx.render(); } catch (er) { toast(er.message); } }
 
 function lookSheet() {
@@ -149,12 +155,12 @@ export function onboarding() {
       } catch (er) { busy = false; btn.disabled = false; btn.textContent = 'Continuer →'; toast('Problème : ' + (er.message || er)); }
     };
   }, { dismiss: false }); };
-  const step2 = () => { d.step = 2; keep(); openModal(`${dots(2)}<h2>🏫 Ta classe</h2><p class="sub">Ton emploi du temps vient de ta classe : il se met à jour tout seul quand la fac change quelque chose.</p><br>
+  const step2 = () => { d.step = 2; keep(); openModal(`${dots(2)}<h2>🏫 Ta classe</h2><p class="sub">Ton emploi du temps vient du groupe de ta classe : un bouton pour le synchroniser.</p><br>
+    <button class="opt" id="o-find"><span style="font-size:26px">🔎</span><span><b>Chercher ma classe</b><small>Taper son nom et demander à la rejoindre</small></span></button>
     <button class="opt" id="o-join"><span style="font-size:26px">🔑</span><span><b>J'ai un code de classe</b><small>Donné par ton délégué ou un camarade</small></span></button>
-    <button class="opt" id="o-new"><span style="font-size:26px">✨</span><span><b>Je crée la classe</b><small>Puis j'invite les autres avec un code</small></span></button>
-    <button class="opt" id="o-ics"><span style="font-size:26px">🔗</span><span><b>J'ai juste mon lien ADE</b><small>Sans classe, pour moi seul</small></span></button>
+    <button class="opt" id="o-new"><span style="font-size:26px">✨</span><span><b>Je crée la classe</b><small>Avec ses sous-groupes</small></span></button>
     <button class="btn ghost block" id="o-later" style="margin-top:6px">Plus tard</button>`, sh => {
-    $('#o-join', sh).onclick = () => finish(() => joinSheet()); $('#o-new', sh).onclick = () => finish(() => createClassSheet()); $('#o-ics', sh).onclick = () => finish(() => icsSheet()); $('#o-later', sh).onclick = () => finish();
+    $('#o-find', sh).onclick = () => finish(() => searchSheet()); $('#o-join', sh).onclick = () => finish(() => joinSheet()); $('#o-new', sh).onclick = () => finish(() => createClassSheet()); $('#o-later', sh).onclick = () => finish();
   }, { dismiss: false }); };
   document.body.classList.add('setup'); (d.step === 2 && p.pwk ? step2 : step1)();
 }
