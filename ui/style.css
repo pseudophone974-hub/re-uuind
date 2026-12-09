@@ -430,3 +430,36 @@ details.sec>summary small{opacity:.7;font-size:12.5px}
 .freqs{padding:12px 14px;margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
 .freq{display:flex;align-items:center;gap:8px}.freq span{flex:1;font-weight:600}.freq .av,.freq .avatar{width:34px;height:34px}
 .updbar{height:8px;border-radius:8px;background:rgba(255,255,255,.15);overflow:hidden;margin:10px 0 6px}.updbar i{display:block;height:100%;width:0;background:var(--accent,#fff);transition:width .3s}
+
+/* ===== v14 : style 3DS (par défaut) — clair, transparent, rangé ===== */
+body[data-ui=ds]{--ink:#2a2d3b;--ink2:rgba(42,45,59,.66);--glass:rgba(255,255,255,.58);--glass2:rgba(255,255,255,.8);--line:rgba(255,255,255,.95);--field:rgba(255,255,255,.75);--sheetbg:rgba(247,249,252,.88);--ac:rgb(var(--hue));--accent-ink:rgb(var(--hue));--r:22px;text-shadow:none;color:var(--ink)}
+body[data-ui=ds] #bg{background:radial-gradient(90% 38% at 50% 0%,rgba(var(--hue),.28),transparent 70%),linear-gradient(180deg,#f5f7fa,#e2e6ee)!important;filter:none!important}
+body[data-ui=ds] #bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='9' y='9' width='66' height='66' rx='16' fill='white' fill-opacity='.72'/><rect x='9' y='9' width='66' height='66' rx='16' fill='none' stroke='%23000' stroke-opacity='.04'/></svg>")!important;opacity:1!important;display:block!important}
+body[data-ui=ds] #bg::after,body[data-ui=ds] #bg i{display:none}
+body[data-ui=ds] .glass,body[data-ui=ds] #rail{background:var(--glass);border:1px solid #fff;box-shadow:0 8px 22px rgba(30,40,70,.08),inset 0 1px 0 #fff}
+body[data-ui=ds] .btn,body[data-ui=ds] .fab,body[data-ui=ds] .pill.on,body[data-ui=ds] .dchip.on,body[data-ui=ds] .ico.on,body[data-ui=ds] .opt.on,body[data-ui=ds] .gchip.on,body[data-ui=ds] .daycol.today h3{background:var(--ac);color:#fff;border-color:transparent;text-shadow:0 1px 1px rgba(0,0,0,.2);box-shadow:0 4px 12px rgba(30,40,70,.18)}
+body[data-ui=ds] .btn.ghost,body[data-ui=ds] .pill,body[data-ui=ds] .dchip,body[data-ui=ds] .sbtn,body[data-ui=ds] .fbtn,body[data-ui=ds] .chip,body[data-ui=ds] .gchip{background:rgba(255,255,255,.85);color:var(--ink);border:1px solid #fff;text-shadow:none;box-shadow:0 2px 8px rgba(30,40,70,.08)}
+body[data-ui=ds] .btn.danger{background:#e5484d;color:#fff}
+body[data-ui=ds] .ev,body[data-ui=ds] .card,body[data-ui=ds] .post,body[data-ui=ds] .opt,body[data-ui=ds] .wg{background:rgba(255,255,255,.85);border:1px solid #fff;color:var(--ink);box-shadow:0 3px 10px rgba(30,40,70,.07)}
+body[data-ui=ds] .ev.k-eval{border-left:5px solid #e5484d}.ds-x{}
+body[data-ui=ds] input,body[data-ui=ds] textarea,body[data-ui=ds] select{background:var(--field);color:var(--ink);border:1px solid rgba(0,0,0,.08)}
+body[data-ui=ds] #sheet{background:var(--sheetbg);color:var(--ink);border:1px solid #fff}
+body[data-ui=ds] #toast{background:var(--ac);color:#fff}
+body[data-ui=ds] .sub,body[data-ui=ds] small{color:var(--ink2)}
+body[data-ui=ds] #rlabel{color:var(--ink)!important}
+body[data-ui=ds] #modal{background:rgba(230,234,242,.55)}
+/* rangée de réglages simples */
+.wknav{display:flex;align-items:center;gap:6px;font-weight:800;font-size:18px}
+.top .status .btn.sm{padding:7px 12px}
+.pills{display:flex;gap:6px;overflow-x:auto;padding:2px 14px 6px;scrollbar-width:none;flex:none}.pills::-webkit-scrollbar{display:none}
+.nextline{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:13px;padding:0 6px;opacity:.9}.nextline .red{color:#d23b52;font-weight:800}
+.nwrite{gap:10px}.nwrite input{font-weight:800;font-size:18px;padding:12px 14px}.nwrite textarea{flex:1;min-height:0;resize:none;font-size:16px;line-height:1.45;padding:14px}
+.evl .opt{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+/* bords qui se fondent au lieu d'être coupés */
+.widgets,.stories,.fcats,.pills{-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);padding-inline:14px}
+/* animations courtes : juste pour confirmer le toucher */
+.page.on,.editor.on,#modal.on{animation:fade .14s ease-out!important}
+.page.fromcube{animation:fade .16s ease-out both!important}
+.ev,.card,.post{animation:none!important}
+.dchip,.pill,.btn,.ico,.fab{transition-duration:.12s!important}
+body[data-ui=ds] .glass,body[data-ui=ds] .panel,body[data-ui=ds] #rail{background:rgba(255,255,255,.55)!important}

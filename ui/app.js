@@ -306,6 +306,18 @@ function evHTML(ev, date) {
   return `<div class="ev ${ev.virtual ? 'cut' : ''} ${kindCls(ev)} ${ui.selMode && ui.sel.has(ev.id) ? 'picked' : ''} ${ui.selMode && !ev.virtual ? 'pickable' : ''}" data-ev="${ev.id}" data-date="${iso(date)}"><b>${esc(ev.title)}</b><small>${ev.start ? `${ev.start}${ev.end ? ' – ' + ev.end : ''}` : ''}${ev.note ? ' ' + esc(ev.note) : ''}</small>${ev.kind === 'eval' ? '<div class="chip" style="margin-top:4px">📝 Évaluation</div>' : ev.kind === 'event' ? '<div class="chip" style="margin-top:4px">⭐ Événement</div>' : ''}${ev.links?.length ? `<div class="chip" style="margin-top:4px">📎 ${ev.links.length}</div>` : ''}${ev.need ? `<div class="chip" style="margin-top:4px">🎒 ${esc(ev.need)}</div>` : ''}${p ? `<div class="vote"><span class="chip">🗳 ${p.yes.length}✓ ${p.no.length}✗${tot ? ` · ${p.yes.length >= p.no.length ? 'Oui' : 'Non'}` : ''}</span></div>` : ''}</div>`;
 }
 const SCHED_F = [['all', '🗓 Tout afficher', 'Cours, perso et sport ensemble'], ['pro', '🎓 Cours seulement', 'Ton emploi du temps de cours / travail'], ['perso', '🏠 Perso seulement', 'Sorties, rendez-vous, sport'], ['quick', '⚡ Rappels rapides', 'Les petites choses à ne pas oublier']];
+
+const isDS = () => get().settings.ui !== 'classic';
+const SCHED_P = [['all', 'Tout'], ['pro', '🎓 Cours'], ['perso', '🏠 Perso'], ['quick', '⚡ Rappels']];
+function nextLine() {
+  const s = get(), now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), cur = hhmm(now.getTime()).padStart(5, '0');
+  let nxt = null, ev = null;
+  for (let i = 0; i < 8 && !nxt; i++) { const d = addDays(today, i), l = s.events.filter(e => e.cat !== 'sport' && e.kind !== 'eval' && e.start && occursOn(e, d) && (i > 0 || e.start > cur)).sort((x, y) => x.start.localeCompare(y.start)); if (l.length) nxt = { e: l[0], i }; }
+  for (let i = 0; i < 30 && !ev; i++) { const d = addDays(today, i), l = s.events.filter(e => e.kind === 'eval' && occursOn(e, d)); if (l.length) ev = { e: l[0], i }; }
+  if (!nxt && !ev) return '';
+  const rel = i => i === 0 ? "aujourd'hui" : i === 1 ? 'demain' : `dans ${i} j`;
+  return `<div class="nextline">${nxt ? `<span>⏭ <b>${esc(nxt.e.title)}</b> · ${rel(nxt.i)} ${esc(nxt.e.start)}</span>` : ''}${ev ? `<span class="red">🔴 ${esc(ev.e.title)} · ${ev.i === 0 ? "aujourd'hui" : 'J-' + ev.i}</span>` : ''}</div>`;
+}
 async function renderSched() {
   const P = $('#p-sched'), s = get();
   ui.cutInfo = await cutInfo();
@@ -316,7 +328,7 @@ async function renderSched() {
     const notes = s.notes.filter(n => n.quick).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     body = `<div class="scroll">${notes.length ? '<div class="cards">' + notes.map(noteCard).join('') + '</div>' : `<div class="empty"><big>⚡</big>Aucune note rapide.<br>Touche ＋ puis « Rappel rapide », ou coche « Me le rappeler dans l'agenda » dans une note.</div>`}</div>`;
   } else {
-    const evs = [...s.events.filter(e => ui.cat === 'all' ? ['pro', 'perso', 'sport'].includes(e.cat) : e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' || ui.cat === 'all' ? virtualEvents() : [])];
+    const evs = [...s.events.filter(e => isDS() ? (ui.cat === 'all' ? ['pro', 'perso'].includes(e.cat) : e.cat === ui.cat) : ui.cat === 'all' ? ['pro', 'perso', 'sport'].includes(e.cat) : e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' || ui.cat === 'all' ? virtualEvents() : [])];
     body = `<div class="daystrip">${days.map((d, i) => `<button class="dchip ${ui.selDay === i ? 'on' : ''} ${iso(d) === today ? 'today' : ''}" data-day="${i}">${DAYS[i]}<small>${d.getDate()}</small></button>`).join('')}</div>
     <div class="week">${days.map((d, i) => {
       const list = evs.filter(e => occursOn(e, d)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
@@ -324,11 +336,19 @@ async function renderSched() {
     }).join('')}</div>`;
   }
   const label = ui.weekOff === 0 ? 'Cette semaine' : `${mon.getDate()} ${MONTHS[mon.getMonth()]}`;
+  if (isDS()) {
+    const selUI = `<span class="chip">${ui.sel.size} choisi${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>`;
+    P.innerHTML = `<div class="top"><div class="hbspace"></div><div class="wknav"><button class="sbtn" data-wk="-1" aria-label="Semaine précédente">‹</button><b>${label}</b><button class="sbtn" data-wk="1" aria-label="Semaine suivante">›</button>${ui.weekOff ? '<button class="sbtn" data-wk="0" aria-label="Aujourd\'hui">⌂</button>' : ''}</div><div class="grow"></div><div class="status">${ui.selMode ? selUI : '<button class="sbtn" data-search aria-label="Rechercher">🔍</button><button class="sbtn" data-more aria-label="Plus d\'options">⋯</button>'}</div></div>` + updBanner()
+      + `<div class="pills">${SCHED_P.map(([k, l]) => `<button class="pill sm ${ui.cat === k ? 'on' : ''}" data-scat="${k}">${l}</button>`).join('')}</div>` + (ui.cat !== 'quick' && !ui.selMode ? nextLine() : '')
+      + `<div class="glass panel" style="position:relative;overflow:hidden">${body}<button class="fab" data-add aria-label="Ajouter">+</button></div>`;
+    return;
+  }
   P.innerHTML = topbar('Agenda', filtBtn(SCHED_F, ui.cat, 'sfilt')) + updBanner() + `<div class="row"><button class="btn ghost sm" data-wk="-1" aria-label="Semaine précédente">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1" aria-label="Semaine suivante">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} choisi${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : '<button class="btn ghost sm" data-more aria-label="Plus d\'options">⋯</button>'}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}<button class="fab" data-add aria-label="Ajouter">+</button></div>`;
 }
 $('#p-sched').addEventListener('click', e => {
   if (e.target.closest('[data-ups]')) return updatesSheet();
   const t = e.target;
+  const sc = t.closest('[data-scat]'); if (sc) { ui.cat = sc.dataset.scat; ui.selMode = false; ui.sel.clear(); Sound.play('tap'); return renderSched(); }
   if (t.closest('[data-sfilt]')) return pickSheet('Afficher', SCHED_F, ui.cat, k => { ui.cat = k; ui.selMode = false; ui.sel.clear(); renderSched(); });
   if (t.closest('[data-more]')) return schedMore();
   const d = t.closest('[data-day]'); if (d) { ui.selDay = +d.dataset.day; return renderSched(); }
@@ -516,23 +536,50 @@ function bindVotes(root) {
 // ---------- notes ----------
 function noteCard(n) {
   const holdable = n.origin ? 'data-origin="1"' : '';
-  return `<div class="card" data-note="${n.id}" ${holdable}><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
+  return `<div class="card" data-note="${n.id}" ${holdable}><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.quick && !n.date && !n.stop ? '<span class="chip">🌙 chaque soir</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
 }
 const NOTES_F = [['all', '🗂 Tout afficher', 'Notes, cours et documents'], ['note', '⚡ Notes rapides', 'Petites choses à retenir'], ['text', '📝 Notes de cours', 'Cours, leçons, textes longs'], ['doc', '📎 Documents', 'PDF, photos, fichiers Word…']];
+const NOTES_P = [['all', 'Tout'], ['note', '⚡ Rapides'], ['text', '📝 Cours'], ['doc', '📎 Docs']];
 function renderNotes() {
   const P = $('#p-notes'), s = get(), f = ui.nFilt || 'all';
+  if (ui.nView !== 'list') {
+    let dr = {}; try { dr = JSON.parse(localStorage.getItem('re-uuind:ndraft') || '{}'); } catch { /* */ }
+    P.innerHTML = topbar('Notes', `<button class="fbtn" data-nlist>📚 Mes notes (${s.notes.length + s.docs.length})</button>`) + `<div class="glass panel nwrite"><input id="nw-t" placeholder="Titre (facultatif)" value="${esc(dr.t || '')}" maxlength="80"><textarea id="nw-b" placeholder="Écris ici…">${esc(dr.b || '')}</textarea><div class="row"><button class="btn ghost sm" data-nclear>Effacer</button><span class="grow"></span><button class="btn" data-nsave>✓ Enregistrer</button></div></div>`;
+    if (matchMedia('(pointer:fine)').matches) setTimeout(() => $('#nw-b')?.focus(), 60);
+    return;
+  }
   const notes = s.notes.filter(n => f === 'all' || f === n.mode).map(n => ({ t: n.created || 0, h: noteCard(n) }));
   const docs = f === 'all' || f === 'doc' ? s.docs.map(d => ({ t: d.added || d.created || 0, h: `<div class="card" data-doc="${d.id}"><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>` })) : [];
   const items = (f === 'doc' ? docs : [...notes, ...docs]).sort((a, b) => b.t - a.t);
   const empty = { all: 'Rien pour l\'instant.<br>Touche <b>＋</b> pour écrire une note ou ajouter un document.', note: 'Aucune note rapide.', text: 'Aucune note de cours.', doc: 'Aucun document.<br>Touche <b>＋</b> → « Ajouter un fichier ».' }[f];
-  P.innerHTML = topbar('Notes', filtBtn(NOTES_F, f, 'nfilt')) + `<div class="glass panel" style="position:relative;overflow:hidden"><div class="scroll">${items.length ? '<div class="cards">' + items.map(x => x.h).join('') + '</div>' : `<div class="empty"><big>📝</big>${empty}</div>`}</div><button class="fab" data-nadd aria-label="Ajouter">+</button><div class="editor" id="editor"></div></div>`;
+  P.innerHTML = topbar('Notes', '<button class="fbtn" data-nback>✏️ Écrire</button>') + `<div class="pills">${NOTES_P.map(([k, l]) => `<button class="pill sm ${f === k ? 'on' : ''}" data-nf="${k}">${l}</button>`).join('')}</div><div class="glass panel" style="position:relative;overflow:hidden"><div class="scroll">${items.length ? '<div class="cards">' + items.map(x => x.h).join('') + '</div>' : `<div class="empty"><big>📝</big>${empty}</div>`}</div><button class="fab" data-nadd aria-label="Ajouter">+</button><div class="editor" id="editor"></div></div>`;
+}
+$('#p-notes').addEventListener('input', e => { if (e.target.id === 'nw-t' || e.target.id === 'nw-b') localStorage.setItem('re-uuind:ndraft', JSON.stringify({ t: $('#nw-t').value, b: $('#nw-b').value })); });
+function noteSaveSheet() {
+  const t = $('#nw-t').value.trim(), b = $('#nw-b').value.trim(); if (!t && !b) return toast('Écris quelque chose');
+  let kind = 'text';
+  openModal(`<h2>Enregistrer</h2><div class="field"><label>Où ?</label><div class="gchips"><button class="gchip on" data-nk="text">📝 Mes notes</button><button class="gchip" data-nk="note">⚡ Note rapide (agenda)</button></div></div>
+  <div id="ns-q" style="display:none"><div class="field"><label>Date (facultatif)</label><input id="ns-d" type="date"></div><p class="sub">Sans date : je te la rappelle chaque soir en rentrant, jusqu'à ce que tu coches « ne plus me le rappeler ».</p></div><br>
+  <div class="row"><button class="btn" id="ns-ok">✓ Enregistrer</button><button class="btn ghost" id="ns-x">Annuler</button></div>`, sh => {
+    $$('[data-nk]', sh).forEach(x => x.onclick = () => { kind = x.dataset.nk; $$('[data-nk]', sh).forEach(y => y.classList.toggle('on', y === x)); $('#ns-q', sh).style.display = kind === 'note' ? 'block' : 'none'; Sound.play('tap'); });
+    $('#ns-x', sh).onclick = closeModal;
+    $('#ns-ok', sh).onclick = () => {
+      const date = kind === 'note' ? $('#ns-d', sh).value || null : null;
+      get().notes.push({ id: uid(), mode: kind, title: t, body: $('#nw-b').value, date, quick: kind === 'note', evening: kind === 'note' && !date, created: Date.now() });
+      localStorage.removeItem('re-uuind:ndraft'); save(); closeModal(); Sound.play('success'); toast(kind === 'note' ? (date ? '⚡ Rappel enregistré' : '⚡ Rappel enregistré : chaque soir') : 'Note enregistrée ✓'); renderNotes();
+    };
+  });
 }
 const docIcon = d => /pdf/.test(d.type) ? '📕' : /image/.test(d.type) ? '🖼' : /word|doc/.test(d.type) ? '📘' : '📄';
 function quickDateVal(k) { return iso(k === 'today' ? new Date() : addDays(new Date(), 1)); }
 $('#p-notes').addEventListener('click', e => {
   const t = e.target;
-  if (t.closest('[data-nfilt]')) return pickSheet('Afficher', NOTES_F, ui.nFilt, k => { ui.nFilt = k; renderNotes(); });
-  if (t.closest('[data-nadd]')) return pickSheet('Ajouter', [['write', '✏️ Écrire une note', 'Tu choisiras le style en l\'enregistrant'], ['file', '📎 Ajouter un fichier', 'PDF, photo, Word… (gardé sur cet appareil et ton compte)'], ['import', '📥 Importer d\'une autre app', 'Samsung Notes, Google Keep, Notes Xiaomi…']], '', k => k === 'write' ? openNote(null) : k === 'file' ? addDocs() : importFlow());
+  const nf = t.closest('[data-nf]'); if (nf) { ui.nFilt = nf.dataset.nf; Sound.play('tap'); return renderNotes(); }
+  if (t.closest('[data-nlist]')) { ui.nView = 'list'; return renderNotes(); }
+  if (t.closest('[data-nback]')) { ui.nView = 'write'; return renderNotes(); }
+  if (t.closest('[data-nclear]')) { localStorage.removeItem('re-uuind:ndraft'); return renderNotes(); }
+  if (t.closest('[data-nsave]')) return noteSaveSheet();
+  if (t.closest('[data-nadd]')) return pickSheet('Ajouter', [['write', '✏️ Écrire une note', 'Tu choisiras le style en l\'enregistrant'], ['file', '📎 Ajouter un fichier', 'PDF, photo, Word… (gardé sur cet appareil et ton compte)'], ['import', '📥 Importer d\'une autre app', 'Samsung Notes, Google Keep, Notes Xiaomi…']], '', k => k === 'write' ? (ui.nView = 'write', renderNotes()) : k === 'file' ? addDocs() : importFlow());
   const dc = t.closest('[data-doc]'); if (dc) return docSheet(dc.dataset.doc);
   const n = t.closest('[data-note]'); if (n && !n.dataset.justheld) return openNote(n.dataset.note);
 });
@@ -552,6 +599,7 @@ function openNote(id, preset) {
   const s = get(), n = preset || (id ? s.notes.find(x => x.id === id) : { id: uid(), mode: 'text', title: '', body: '', created: Date.now(), isNew: true });
   if (!n) return; cur = n;
   if (ui.tab !== 'notes') { ui.tab = 'notes'; go('notes'); }
+  if (ui.nView !== 'list') { ui.nView = 'list'; renderNotes(); }
   let ed = $('#editor'); if (!ed) { renderNotes(); ed = $('#editor'); } if (!ed) return;
   ed.innerHTML = `<div class="row"><input id="ed-t" placeholder="Titre" value="${esc(n.title)}" style="flex:1;font-weight:800"><button class="btn sm" id="ed-ok">✓ Fermer</button></div>
   <textarea id="ed-b" placeholder="Écris ton cours, une leçon, une évaluation…">${esc(n.body)}</textarea>
@@ -568,7 +616,7 @@ function openNote(id, preset) {
 }
 function saveEditor() {
   if (!cur) return; const n = cur, s = get();
-  n.title = $('#ed-t').value.trim(); n.body = $('#ed-b').value; n.date = $('#ed-d').value || null; n.quick = $('#ed-q').checked; if ($('#ed-m')) n.mode = $('#ed-m').value; if (n.quick && !n.date) n.date = iso(new Date());
+  n.title = $('#ed-t').value.trim(); n.body = $('#ed-b').value; n.date = $('#ed-d').value || null; n.quick = $('#ed-q').checked; if ($('#ed-m')) n.mode = $('#ed-m').value; n.evening = !!(n.quick && !n.date);
   if (n.isNew) { if (!n.title && !n.body) return; delete n.isNew; s.notes.push(n); }
   save();
 }
@@ -615,7 +663,7 @@ async function doImport(files) {
     } else { await S.putBlob(n.id, f); n.blob = true; n.blobName = f.name; n.body = `(${app} — ${f.name})`; }
     get().notes.push(n); k++;
   }
-  save(); Sound.play('success'); toast(`${k} note${k > 1 ? 's' : ''} importée${k > 1 ? 's' : ''} ✓`); renderNotes();
+  save(); Sound.play('success'); toast(`${k} note${k > 1 ? 's' : ''} importée${k > 1 ? 's' : ''} ✓`); ui.nView = 'list'; renderNotes();
 }
 async function openBlob(id, name) { let b; try { b = await ensureBlob(get().docs.find(x => x.id === id) || get().notes.find(x => x.id === id) || { id }); } catch (er) { return toast('Téléchargement impossible : ' + er.message); } if (!b) return toast('Fichier introuvable'); openViewer(b, name); }
 // ---------- lecteur de fichiers intégré (PDF, images, texte, Word) : marche aussi sur Android ----------
@@ -1144,6 +1192,7 @@ const BG_APPS = [['sched', 'Emploi du temps', '#be6ee0'], ['notes', 'Notes', '#f
 const BG_PAT = { squares: ['Carrés arrondis (3DS)', "<rect x='3' y='3' width='40' height='40' rx='11' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 46], dots: ['Points', "<circle cx='12' cy='12' r='2.2' fill='white' fill-opacity='.12'/>", 24], lines: ['Lignes', "<path d='M0 15h30' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 30], diamonds: ['Losanges', "<path d='M20 3l17 17-17 17L3 20z' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 40], none: ['Sans motif'] };
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
 function applyBg() {
+  document.body.dataset.ui = isDS() ? 'ds' : 'classic';
   const b = get().settings.bg || {}, col = b.colors || {}, pat = BG_PAT[b.pattern] ? b.pattern : 'squares', sty = b.style || 'glow';
   let css = BG_APPS.map(([k, , d]) => `body[data-tab=${k}]{--hue:${hex2rgb(col[k] || d)}}`).join('');
   const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };
@@ -1156,7 +1205,7 @@ function applyBg() {
 function bgSettingsHTML(s) {
   const b = s.settings.bg || {}, col = b.colors || {};
   const sel = (id, cur, opts) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  return `<h3>Fond d'écran</h3><div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>
+  return `<h3>Style</h3><div class="field"><label>Interface</label>${sel('ui-style', isDS() ? 'ds' : 'classic', [['ds', '3DS · simple (par défaut)'], ['classic', 'Classique · avec le sport dans l\'agenda']])}</div><h3>Fond d'écran</h3><div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>
   <div class="field"><label>Type de fond</label>${sel('bg-sty', b.style || 'glow', [['glow', 'Halo en haut'], ['gradient', 'Dégradé'], ['aurora', 'Aurore'], ['flat', 'Uni teinté']])}</div>
   <div class="field"><label>Couleur de chaque app</label><div class="bgcols">${BG_APPS.map(([k, l, d]) => `<button type="button" class="bgc" data-bgc="${k}" data-def="${d}"><i class="bgsw" style="--c:${col[k] || d}"></i><span>${l}</span></button>`).join('')}</div></div>
   <button class="btn ghost sm" id="bg-reset">↺ Remettre le fond par défaut</button><br><br>`;
@@ -1168,6 +1217,7 @@ function renderSettings() {
   ${sec('acc', '👤 Mon compte', '@' + esc(p.handle) + ' · photo, synchro', `<div class="row" style="margin-bottom:10px"><button data-avatar aria-label="Changer la photo">${avatar({ emoji: p.emoji, avatar: p.avatar }, 'sm')}</button><button class="btn ghost sm" data-avatar>📷 Changer ma photo</button></div><div class="field"><label>Pseudo</label><input id="s-h" value="${esc(p.handle)}"></div>${accountHTML(s).replace('<h3>Compte</h3>', '')}`)}
   ${sec('rem', '🔔 Rappels', 'notes rapides, coiffeur', `<div class="field"><label>Quand me rappeler les rappels rapides ?</label><select id="s-qm">${[['after-class', 'Après mon dernier cours'], ['home', 'Quand je rentre chez moi'], ['time', 'À une heure précise']].map(([k, l]) => `<option value="${k}" ${p.quickMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <div class="field" id="s-qtw" style="display:${p.quickMode === 'after-class' ? 'none' : 'flex'}"><label>Heure</label><input id="s-qt" type="time" value="${p.quickTime}"></div>
+  <div class="field"><label>Rappel du soir (notes rapides sans date)</label><input id="s-ev" type="time" value="${s.settings.evening || '18:30'}"></div>
   <label class="opt" style="cursor:pointer"><input type="checkbox" id="s-nt" ${s.settings.notifs ? 'checked' : ''} style="width:auto"><span>Recevoir les notifications de rappel</span></label>
   <div class="grid2"><div class="field"><label>✂️ Dernier passage chez le coiffeur</label><input id="s-lc" type="date" value="${p.lastCut || ''}"></div><div class="field"><label>Prochain souhaité</label><input id="s-nc" type="date" value="${p.nextCut || ''}"></div></div>
   <button class="btn ghost sm" id="s-cut">✂️ J'y suis allé aujourd'hui</button>`)}
@@ -1177,7 +1227,7 @@ function renderSettings() {
   <button class="btn" id="s-ok" style="margin-top:12px">✓ Enregistrer</button></div></div></div>`;
 }
 const bgSave = () => { const s = get(); s.settings.bg = s.settings.bg || {}; applyBg(); saveNow(); };
-$('#p-settings').addEventListener('change', e => { const t = e.target; if (t.id === 's-qm') { const w = $('#s-qtw'); if (w) w.style.display = t.value === 'after-class' ? 'none' : 'flex'; } if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
+$('#p-settings').addEventListener('change', e => { if (e.target.id === 'ui-style') { get().settings.ui = e.target.value; saveNow(); applyBg(); return render(); } const t = e.target; if (t.id === 's-qm') { const w = $('#s-qtw'); if (w) w.style.display = t.value === 'after-class' ? 'none' : 'flex'; } if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
 $('#p-settings').addEventListener('click', async e => {
   if (e.target.closest('#upd-check')) return doUpdateCheck(false);
   if (e.target.closest('#upd-dl')) { if (!updInfo?.url) return; return updateSheet(updInfo); openExternal(updInfo.url); toast(/android/i.test(navigator.userAgent) ? 'Téléchargement lancé dans ton navigateur : ouvre le fichier .apk une fois fini pour installer' : 'Téléchargement lancé : ouvre le fichier une fois fini pour installer'); return; }
@@ -1191,7 +1241,7 @@ $('#p-settings').addEventListener('click', async e => {
   if (e.target.closest('#s-reset')) { if (confirm('Effacer toutes les données de cet appareil ?')) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
   if (!e.target.closest('#s-ok')) return;
   const s = get(), p = s.profile, h = $('#s-h').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-  p.handle = h || p.handle; p.quickMode = $('#s-qm').value; p.quickTime = $('#s-qt').value || '17:00';
+  p.handle = h || p.handle; p.quickMode = $('#s-qm').value; p.quickTime = $('#s-qt').value || '17:00'; get().settings.evening = $('#s-ev')?.value || '18:30';
   p.lastCut = $('#s-lc').value || null; p.nextCut = $('#s-nc').value || null; ui.cutAvg = null;
   s.settings.sound = $('#s-snd').checked; s.settings.notifs = $('#s-nt').checked; 
   Sound.enabled = s.settings.sound; saveNow(); Sound.play('success'); toast('Réglages enregistrés ✓');
@@ -1206,11 +1256,21 @@ function reminderTime(dateStr) {
   if (p.quickMode === 'after-class') { const d = parse(dateStr); const ends = get().events.filter(e => e.cat === 'pro' && e.end && occursOn(e, d)).map(e => e.end).sort(); if (ends.length) return ends[ends.length - 1]; }
   return p.quickTime || '17:00';
 }
+function eveningSheet(list) {
+  openModal(`<h2>🌙 À ne pas oublier</h2><p class="sub">Je te les rappelle chaque soir, jusqu'à ce que tu coches « ne plus me le rappeler ».</p><br>${list.map(n => `<div class="opt"><span style="flex:1"><b>${esc(n.title || (n.body || '').slice(0, 50))}</b></span><label class="chip"><input type="checkbox" data-stop="${n.id}" style="width:auto"> Ne plus me le rappeler</label></div>`).join('')}<br><div class="row"><button class="btn" id="ev-ok">OK</button></div>`, sh => {
+    $('#ev-ok', sh).onclick = () => { $$('[data-stop]', sh).forEach(c => { if (c.checked) { const n = get().notes.find(x => x.id === c.dataset.stop); if (n) n.stop = true; } }); save(); closeModal(); render(); };
+  });
+}
 async function tick() {
   const s = get(); if (!s.profile.onboarded) return;
   const now = new Date(), today = iso(now), hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const due = s.notes.filter(n => n.date === today && n.quick && !s.notified['n' + n.id + today]);
   if (due.length && hm >= reminderTime(today)) { due.forEach(n => s.notified['n' + n.id + today] = 1); notify('📝 À ne pas oublier', due.map(n => n.title || n.body.slice(0, 40)).join(' · ')); saveNow(); }
+  const eve = s.settings.evening || '18:30';
+  if (hm >= eve && !s.notified['eve' + today]) {
+    const pend = s.notes.filter(n => n.quick && !n.date && !n.stop);
+    if (pend.length) { s.notified['eve' + today] = 1; notify('🌙 À ne pas oublier ce soir', pend.map(n => n.title || (n.body || '').slice(0, 40)).join(' · ')); saveNow(); if (!document.hidden && !modalEl.classList.contains('on')) eveningSheet(pend); }
+  }
   const ci = await cutInfo();
   if (ci && today >= ci.remind && !s.notified['cut' + ci.remind]) { s.notified['cut' + ci.remind] = 1; notify('✂️ Coiffeur', `Ça fait un moment ! Délai moyen : ${ci.avg} jours.`); saveNow(); }
 }

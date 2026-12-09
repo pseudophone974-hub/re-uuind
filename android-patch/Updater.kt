@@ -22,7 +22,9 @@ class ReUpdater(private val act: Activity, private val web: WebView) {
     if (!url.startsWith("https://github.com/")) return
     Thread {
       try {
-        val f = File(act.cacheDir, "upd/re-uuind.apk"); f.parentFile?.mkdirs(); f.delete()
+        val dir = File(act.cacheDir, "upd"); dir.mkdirs(); val f = File(dir, "re-uuind-" + Integer.toHexString(url.hashCode()) + ".apk")
+        if (f.exists() && f.length() > 1_000_000) { js("window.__updProgress&&window.__updProgress(100)"); act.runOnUiThread { launchInstall(act, f) }; return@Thread }
+        dir.listFiles()?.forEach { it.delete() }
         var u = URL(url); var c: HttpURLConnection; var hops = 0
         while (true) {
           c = u.openConnection() as HttpURLConnection
