@@ -133,7 +133,7 @@ export class CubeStage {
       gl.useProgram(this.pc); const u = this.u.c;
       gl.uniformMatrix3fv(u.uRot, false, R); gl.uniform2f(u.uCenter, ctr[0], ctr[1]); gl.uniform1f(u.uSize, size); gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uSq, ...(it.sq || [1, 1]));
       gl.uniform3f(u.uTint, ...it.tint); gl.uniform1f(u.uAlpha, al); gl.uniform1f(u.uGlow, it.glow || 0);
-      if (!this.noBack) { this.bindCube(); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(u.uBack, 1); gl.drawElements(gl.TRIANGLES, this.n, gl.UNSIGNED_SHORT, 0);
+      if (!(this.noBack || document.body.dataset.ui === 'ds')) { this.bindCube(); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(u.uBack, 1); gl.drawElements(gl.TRIANGLES, this.n, gl.UNSIGNED_SHORT, 0);
       gl.disable(gl.CULL_FACE); this.icon(it, R, size, ctr, W, H, -1, 0.2 * al); }
       gl.useProgram(this.pc); this.bindCube(); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.uniform1f(u.uBack, 0); gl.drawElements(gl.TRIANGLES, this.n, gl.UNSIGNED_SHORT, 0);
       gl.disable(gl.CULL_FACE); this.icon(it, R, size, ctr, W, H, 1, al);

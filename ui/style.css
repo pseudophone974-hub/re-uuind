@@ -520,3 +520,15 @@ body[data-ui=ds] .ev b,body[data-ui=ds] .card b{font-size:13px;line-height:1.25;
 body[data-ui=ds] .ev small{white-space:normal;overflow-wrap:anywhere}
 body[data-ui=ds] .ev .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere;display:inline-block}
 body[data-ui=ds] .ev>.bdg,body[data-ui=ds] .card>.bdg{width:36px;height:36px;font-size:18px}
+/* v18 telephone : cartes jamais écrasées */
+body[data-ui=ds] .ev,body[data-ui=ds] .card{flex-shrink:0;min-height:max-content;overflow:visible}
+body[data-ui=ds] .ev .chip{display:inline-flex}
+/* v18 grille semaine : pas de pastille, texte pleine largeur */
+body[data-ui=ds] .week .ev{grid-template-columns:minmax(0,1fr)}
+body[data-ui=ds] .week .ev>*{grid-column:1}
+body[data-ui=ds] .week .ev>.bdg{display:none}
+body[data-ui=ds] .week .ev b{overflow-wrap:break-word;hyphens:none}
+body[data-ui=ds] .week .ev .chip{overflow-wrap:break-word;font-size:11px}
+/* v18 : la classe .tw du menu ne doit pas hériter du style des widgets (carré noir + barre) */
+.tile .tw{background:none!important;border-radius:0!important;overflow:visible!important;box-shadow:none!important;height:var(--ts)}
+.tile .tw::before,.tile .tw::after{content:none!important;display:none!important}
