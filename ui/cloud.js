@@ -32,7 +32,7 @@ export async function ensureBlob(item) {
 
 export const Sync = {
   busy: false, timer: 0, onApply: null, status: 'idle', error: '',
-  snapshot() { const s = get(), p = { ...s.profile }; delete p.token; delete p.pwk; return JSON.stringify({ rev: s.rev, profile: p, events: s.events, notes: s.notes, docs: s.docs, sport: s.sport, settings: { shareProf: s.settings.shareProf, sharePerso: s.settings.sharePerso } }); },
+  snapshot() { const s = get(), p = { ...s.profile }; delete p.token; delete p.pwk; return JSON.stringify({ rev: s.rev, profile: p, events: s.events, notes: s.notes, docs: s.docs, sport: s.sport, classes: s.classes, settings: { shareProf: s.settings.shareProf, sharePerso: s.settings.sharePerso } }); },
   async pushBlobs() {
     const s = get();
     for (const it of [...s.docs, ...s.notes.filter(n => n.blob)]) {
@@ -43,7 +43,7 @@ export const Sync = {
   },
   apply(raw) {
     const s = get(), d = JSON.parse(raw), keep = { token: s.profile.token, pwk: s.profile.pwk, handle: s.profile.handle };
-    s.profile = { ...s.profile, ...d.profile, ...keep, onboarded: true }; s.events = d.events || []; s.notes = d.notes || []; s.docs = d.docs || []; s.sport = { ...s.sport, ...d.sport };
+    s.profile = { ...s.profile, ...d.profile, ...keep, onboarded: true }; s.events = d.events || []; s.notes = d.notes || []; s.docs = d.docs || []; s.sport = { ...s.sport, ...d.sport }; if (d.classes) s.classes = d.classes;
     if (d.settings) Object.assign(s.settings, d.settings); s.rev = d.rev || Date.now(); saveNow();
     if (this.onApply) this.onApply();
   },
