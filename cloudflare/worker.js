@@ -183,6 +183,21 @@ export default {
         if (body.ok) await DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(h, who).run();
         return json({ ok: true });
       }
+      if (path === '/me/delete' && m === 'POST') {
+        const who = need(), lk = x => '%' + x.replace(/[\\%_]/g, '\\$&') + '%';
+        const run = (sql, ...a) => DB.prepare(sql).bind(...a).run();
+        const mine = (await DB.prepare('SELECT id FROM posts WHERE user=?').bind(who).all()).results;
+        for (const p of mine) await run('DELETE FROM likes WHERE post_id=?', p.id);
+        const fl = (await DB.prepare('SELECT id FROM files WHERE owner=?').bind(who).all()).results;
+        for (const f of fl) await run('DELETE FROM fchunks WHERE fid=?', f.id);
+        for (const c of (await DB.prepare('SELECT id FROM classes WHERE owner=?').bind(who).all()).results) {
+          const nx = await DB.prepare('SELECT user FROM members WHERE class_id=? AND user<>? ORDER BY t LIMIT 1').bind(c.id, who).first();
+          if (nx) await run('UPDATE classes SET owner=? WHERE id=?', nx.user, c.id);
+          else { await run('DELETE FROM cfeeds WHERE class_id=?', c.id); await run('DELETE FROM props WHERE class_id=?', c.id); await run('DELETE FROM cnotes WHERE class_id=?', c.id); await run('DELETE FROM members WHERE class_id=?', c.id); await run('DELETE FROM classes WHERE id=?', c.id); }
+        }
+        for (const [sql, ...a] of [['DELETE FROM posts WHERE user=?', who], ['DELETE FROM likes WHERE user=?', who], ['DELETE FROM votes WHERE user=?', who], ['DELETE FROM follows WHERE follower=? OR followee=?', who, who], ['DELETE FROM freqs WHERE from_u=? OR to_u=?', who, who], ['DELETE FROM members WHERE user=?', who], ['DELETE FROM cnotes WHERE user=?', who], ['DELETE FROM props WHERE author=?', who], ['DELETE FROM files WHERE owner=?', who], ['DELETE FROM msgs WHERE sender=? OR conv LIKE ? ESCAPE \'\\\' OR conv LIKE ? ESCAPE \'\\\'', who, 'dm:' + who.replace(/_/g, '\\_') + ':%', 'dm:%:' + who.replace(/_/g, '\\_')], ['DELETE FROM sig WHERE to_user=? OR from_user=?', who, who], ['DELETE FROM snap WHERE handle=?', who], ['DELETE FROM tokens WHERE handle=?', who], ['DELETE FROM users WHERE handle=?', who]]) await run(sql, ...a);
+        return json({ ok: true });
+      }
       if (path === '/me/avatar' && m === 'POST') {
         const who = need(); if (!okImg(body.avatar, 60000)) return err('Photo invalide ou trop lourde');
         await DB.prepare('UPDATE users SET avatar=? WHERE handle=?').bind(body.avatar, who).run(); return json({ ok: true });

@@ -71,7 +71,7 @@ const Perf = {
   apply() { this.stages.forEach(s => s.q = this.q); },
 };
 function renderRail() { Ring.update(); }
-// ---------- barre ronde façon menu 3DS : vrais cubes 3D transparents arrondis, 3 visibles (1 au milieu) ----------
+// ---------- barre ronde :  vrais cubes 3D transparents arrondis, 3 visibles (1 au milieu) ----------
 const Ring = (() => {
   const root = $('#rail'), N = TABS.length, STEP = 360 / N, PAD = 60;
   root.innerHTML = '<canvas id="rcv"></canvas><div id="rlabel"></div><span class="rdot"></span>';
@@ -1189,10 +1189,11 @@ function colorPicker(cur, onChange) {
 }
 // ---- Fond personnalisable ----
 const BG_APPS = [['sched', 'Emploi du temps', '#be6ee0'], ['notes', 'Notes', '#f5a550'], ['social', 'Social', '#50b9d2'], ['sport', 'Sport', '#5acd82'], ['settings', 'Réglages', '#7d91dc']];
-const BG_PAT = { squares: ['Carrés arrondis (3DS)', "<rect x='3' y='3' width='40' height='40' rx='11' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 46], dots: ['Points', "<circle cx='12' cy='12' r='2.2' fill='white' fill-opacity='.12'/>", 24], lines: ['Lignes', "<path d='M0 15h30' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 30], diamonds: ['Losanges', "<path d='M20 3l17 17-17 17L3 20z' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 40], none: ['Sans motif'] };
+const BG_PAT = { squares: ['Carrés arrondis', "<rect x='3' y='3' width='40' height='40' rx='11' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 46], dots: ['Points', "<circle cx='12' cy='12' r='2.2' fill='white' fill-opacity='.12'/>", 24], lines: ['Lignes', "<path d='M0 15h30' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 30], diamonds: ['Losanges', "<path d='M20 3l17 17-17 17L3 20z' fill='none' stroke='white' stroke-opacity='.07' stroke-width='2'/>", 40], none: ['Sans motif'] };
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
 function applyBg() {
   document.body.dataset.ui = isDS() ? 'ds' : 'classic';
+  { const m = get().settings.mode || 'auto'; document.body.dataset.mode = m === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m; }
   const b = get().settings.bg || {}, col = b.colors || {}, pat = BG_PAT[b.pattern] ? b.pattern : 'squares', sty = b.style || 'glow';
   let css = BG_APPS.map(([k, , d]) => `body[data-tab=${k}]{--hue:${hex2rgb(col[k] || d)}}`).join('');
   const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };
@@ -1205,8 +1206,8 @@ function applyBg() {
 function bgSettingsHTML(s) {
   const b = s.settings.bg || {}, col = b.colors || {};
   const sel = (id, cur, opts) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  return `<h3>Style</h3><div class="field"><label>Interface</label>${sel('ui-style', isDS() ? 'ds' : 'classic', [['ds', '3DS · simple (par défaut)'], ['classic', 'Classique · avec le sport dans l\'agenda']])}</div><h3>Fond d'écran</h3><div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>
-  <div class="field"><label>Type de fond</label>${sel('bg-sty', b.style || 'glow', [['glow', 'Halo en haut'], ['gradient', 'Dégradé'], ['aurora', 'Aurore'], ['flat', 'Uni teinté']])}</div>
+  return `<h3>Style</h3><div class="field"><label>Interface</label>${sel('ui-style', isDS() ? 'ds' : 'classic', [['ds', 'Portable · beige et gris (par défaut)'], ['classic', 'Classique · avec le sport dans l\'agenda']])}</div><h3>Fond d'écran</h3>${isDS() ? `<div class="field"><label>Thème</label>${sel('ui-mode', s.settings.mode || 'auto', [['auto', 'Auto (comme ton téléphone)'], ['light', 'Clair'], ['dark', 'Sombre']])}</div>` : `<div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>`}
+  ${isDS() ? '' : `<div class="field"><label>Type de fond</label>${sel('bg-sty', b.style || 'glow', [['glow', 'Halo en haut'], ['gradient', 'Dégradé'], ['aurora', 'Aurore'], ['flat', 'Uni teinté']])}</div>`}
   <div class="field"><label>Couleur de chaque app</label><div class="bgcols">${BG_APPS.map(([k, l, d]) => `<button type="button" class="bgc" data-bgc="${k}" data-def="${d}"><i class="bgsw" style="--c:${col[k] || d}"></i><span>${l}</span></button>`).join('')}</div></div>
   <button class="btn ghost sm" id="bg-reset">↺ Remettre le fond par défaut</button><br><br>`;
 }
@@ -1227,11 +1228,23 @@ function renderSettings() {
   <button class="btn" id="s-ok" style="margin-top:12px">✓ Enregistrer</button></div></div></div>`;
 }
 const bgSave = () => { const s = get(); s.settings.bg = s.settings.bg || {}; applyBg(); saveNow(); };
-$('#p-settings').addEventListener('change', e => { if (e.target.id === 'ui-style') { get().settings.ui = e.target.value; saveNow(); applyBg(); return render(); } const t = e.target; if (t.id === 's-qm') { const w = $('#s-qtw'); if (w) w.style.display = t.value === 'after-class' ? 'none' : 'flex'; } if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
+$('#p-settings').addEventListener('change', e => { if (e.target.id === 'ui-style' || e.target.id === 'ui-mode') { get().settings[e.target.id === 'ui-style' ? 'ui' : 'mode'] = e.target.value; saveNow(); applyBg(); render(); return renderSettings(); } const t = e.target; if (t.id === 's-qm') { const w = $('#s-qtw'); if (w) w.style.display = t.value === 'after-class' ? 'none' : 'flex'; } if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
 $('#p-settings').addEventListener('click', async e => {
   if (e.target.closest('#upd-check')) return doUpdateCheck(false);
   if (e.target.closest('#upd-dl')) { if (!updInfo?.url) return; return updateSheet(updInfo); openExternal(updInfo.url); toast(/android/i.test(navigator.userAgent) ? 'Téléchargement lancé dans ton navigateur : ouvre le fichier .apk une fois fini pour installer' : 'Téléchargement lancé : ouvre le fichier une fois fini pour installer'); return; }
   if (e.target.closest('#acc-sync')) { await Sync.tick(); const st = $('#acc-st'); if (st) st.textContent = syncLabel(); return toast(Sync.status === 'ok' ? 'Synchronisé ✓' : syncLabel()); }
+  if (e.target.closest('#acc-del')) {
+    const h = get().profile.handle;
+    return openModal(`<h2>🗑 Supprimer mon compte</h2><p class="sub">Ton compte, tes publications, tes messages et tes fichiers en ligne seront effacés <b>définitivement</b>. Si tu es le créateur d'une classe, elle passe à un autre membre. Pour confirmer, écris ton pseudo : <b>${esc(h)}</b></p><br><div class="field"><input id="del-h" autocapitalize="off" placeholder="${esc(h)}"></div><div class="row"><button class="btn danger" id="del-go">Supprimer pour toujours</button><button class="btn ghost" id="del-x">Annuler</button></div>`, sh => {
+      $('#del-x', sh).onclick = closeModal;
+      $('#del-go', sh).onclick = async () => {
+        if ($('#del-h', sh).value.trim().toLowerCase() !== h.toLowerCase()) return toast('Écris ton pseudo exactement');
+        const b = $('#del-go', sh); b.disabled = true; b.textContent = '⏳ Suppression…';
+        try { if (online() && get().profile.token) await api.deleteAccount(); } catch (er) { b.disabled = false; b.textContent = 'Supprimer pour toujours'; return toast('Impossible : ' + er.message); }
+        localStorage.clear(); try { indexedDB.deleteDatabase('re-uuind-docs'); } catch { /* */ } location.reload();
+      };
+    });
+  }
   if (e.target.closest('#acc-out')) { if (confirm("Se déconnecter ? Les données de cet appareil seront effacées (elles restent sur ton compte).")) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
   if (e.target.closest('#acc-setpw')) { const pw = $('#acc-pw').value; if (pw.length < 6) return toast('6 caractères minimum'); const p = get().profile; p.pwk = await derivePw(p.handle, pw); try { await api.register(p.handle, p.emoji, p.pwk); saveNow(); toast('Mot de passe défini ✓'); renderSettings(); } catch (er) { p.pwk = undefined; toast(er.message); } return; }
   const bc = e.target.closest('[data-bgc]'); if (bc) { const k = bc.dataset.bgc, s = get(); s.settings.bg = s.settings.bg || {}; return colorPicker(s.settings.bg.colors?.[k] || bc.dataset.def, hex => { (s.settings.bg.colors ||= {})[k] = hex; $('.bgsw', bc).style.setProperty('--c', hex); applyBg(); saveNow(); }); }
@@ -1485,7 +1498,7 @@ const syncLabel = () => ({ idle: 'en attente', sync: 'synchronisation…', ok: '
 function accountHTML(s) {
   const p = s.profile; return `<h3>Compte</h3><div class="box" style="margin-bottom:12px"><div class="mrow"><span>Connecté en tant que</span><b>@${esc(p.handle)}</b></div><div class="mrow"><span>Synchro entre appareils</span><b id="acc-st">${online() ? syncLabel() : 'serveur non configuré'}</b></div>
   ${p.pwk ? '' : `<div class="field" style="margin-top:10px"><label>Protège ton compte avec un mot de passe</label><input id="acc-pw" type="password" placeholder="6 caractères minimum"><button class="btn sm" id="acc-setpw" style="margin-top:8px;align-self:flex-start">Définir</button></div>`}
-  <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="acc-sync">↻ Synchroniser maintenant</button><button class="btn ghost sm" id="acc-out">Se déconnecter</button></div><p class="sub" style="margin-top:8px">Sur un autre appareil : « J'ai déjà un compte » au premier lancement. Notes, emploi du temps, documents (≤ 25 Mo) et sport suivent.</p></div>`;
+  <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="acc-sync">↻ Synchroniser maintenant</button><button class="btn ghost sm" id="acc-out">Se déconnecter</button></div><button class="btn ghost sm danger-t" id="acc-del" style="margin-top:10px">🗑 Supprimer mon compte</button><p class="sub" style="margin-top:8px">Sur un autre appareil : « J'ai déjà un compte » au premier lancement. Notes, emploi du temps, documents (≤ 25 Mo) et sport suivent.</p></div>`;
 }
 function updateHTML() { if (!isTauri()) return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version web</span><b>${esc(CONFIG.VERSION)}</b></div><p class="sub" style="margin-top:6px">Se met à jour toute seule à chaque ouverture.</p></div><br>`; return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version installée</span><b>${esc(CONFIG.VERSION)}</b></div>${CONFIG.REPO ? '' : `<div class="field" style="margin-top:8px"><label>Dépôt GitHub des versions (ex : pseudo/re-uuind)</label><input id="upd-repo" value="${esc(get().settings.repo || '')}" placeholder="pseudo/re-uuind"></div>`}<div id="upd-res" class="sub" style="margin:8px 0"></div><button class="btn sm" id="upd-check">🔄 Vérifier les mises à jour</button></div><br>`; }
 let updInfo = null;
@@ -1520,6 +1533,17 @@ function timeWheel(inp) {
 new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches?.('input[type=time]')) timeWheel(n); n.querySelectorAll?.('input[type=time]').forEach(timeWheel); }))).observe(document.body, { childList: true, subtree: true });
 
 // ---------- mise à jour : proposée toute seule au lancement ----------
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
+function installSheet() {
+  if (modalEl.classList.contains('on')) return;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  get().settings.installAsked = Date.now(); saveNow();
+  openModal(`<h2>📲 Ajouter à l'écran d'accueil</h2><p class="sub">Pour l'ouvrir comme une vraie app, en plein écran, avec son icône.</p>${ios ? '<ol class="steps"><li>Touche le bouton <b>Partager</b> ⬆️ en bas de Safari.</li><li>Choisis <b>Sur l\'écran d\'accueil</b>.</li><li>Touche <b>Ajouter</b>.</li></ol>' : deferredInstall ? '' : '<ol class="steps"><li>Ouvre le menu ⋮ du navigateur.</li><li>Choisis <b>Installer l\'application</b> ou <b>Ajouter à l\'écran d\'accueil</b>.</li></ol>'}<div class="row" style="margin-top:12px"><button class="btn" id="in-go">${deferredInstall ? '📲 Installer' : 'Compris'}</button><button class="btn ghost" id="in-no">Plus tard</button></div>`, sh => {
+    $('#in-no', sh).onclick = closeModal;
+    $('#in-go', sh).onclick = async () => { if (deferredInstall) { deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch { /* */ } deferredInstall = null; } closeModal(); };
+  });
+}
 function updateSheet(u) {
   const android = /android/i.test(navigator.userAgent), win = !android && isTauri() && /windows/i.test(navigator.userAgent), native = android && window.ReUpdater;
   let started = false;
@@ -1555,7 +1579,21 @@ let updLater = '';
   tick(); setInterval(tick, 30000);
   Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
   if (isTauri() && (CONFIG.REPO || get().settings.repo)) { setTimeout(() => doUpdateCheck(true), 4000); setInterval(() => { if (!document.hidden) doUpdateCheck(true); }, 3 * 3600e3); }
-  if (!isTauri() && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!isTauri() && 'serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const webUpd = async () => {
+      try {
+        const t = await fetch('config.js?' + Date.now(), { cache: 'no-store' }).then(r => r.text()), v = (t.match(/VERSION: '([^']+)'/) || [])[1];
+        if (!v || v === CONFIG.VERSION || sessionStorage.getItem('re-uuind:reloaded') === v) return;
+        if (document.activeElement?.matches?.('textarea,input') || modalEl.classList.contains('on')) return;
+        sessionStorage.setItem('re-uuind:reloaded', v); toast('⬆️ Mise à jour ' + v + '…');
+        try { await (await navigator.serviceWorker.getRegistration())?.update(); } catch { /* */ }
+        setTimeout(() => location.reload(), 1200);
+      } catch { /* hors ligne */ }
+    };
+    setTimeout(webUpd, 3000); setInterval(webUpd, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) webUpd(); });
+    if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone) && get().profile.onboarded && Date.now() - (get().settings.installAsked || 0) > 7 * 864e5) setTimeout(installSheet, 5000);
+  }
   const beat = () => { if (!document.hidden && online() && get().profile.token) api.ping().catch(() => {}); }; beat(); setInterval(beat, 60000); document.addEventListener('visibilitychange', beat);
   if ('Notification' in window && Notification.permission === 'default' && get().profile.onboarded) { /* demandé dans Réglages */ }
   window.addEventListener('beforeunload', saveNow);

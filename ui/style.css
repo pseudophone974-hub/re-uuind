@@ -431,23 +431,7 @@ details.sec>summary small{opacity:.7;font-size:12.5px}
 .freq{display:flex;align-items:center;gap:8px}.freq span{flex:1;font-weight:600}.freq .av,.freq .avatar{width:34px;height:34px}
 .updbar{height:8px;border-radius:8px;background:rgba(255,255,255,.15);overflow:hidden;margin:10px 0 6px}.updbar i{display:block;height:100%;width:0;background:var(--accent,#fff);transition:width .3s}
 
-/* ===== v14 : style 3DS (par défaut) — clair, transparent, rangé ===== */
-body[data-ui=ds]{--ink:#2a2d3b;--ink2:rgba(42,45,59,.66);--glass:rgba(255,255,255,.58);--glass2:rgba(255,255,255,.8);--line:rgba(255,255,255,.95);--field:rgba(255,255,255,.75);--sheetbg:rgba(247,249,252,.88);--ac:rgb(var(--hue));--accent-ink:rgb(var(--hue));--r:22px;text-shadow:none;color:var(--ink)}
-body[data-ui=ds] #bg{background:radial-gradient(90% 38% at 50% 0%,rgba(var(--hue),.28),transparent 70%),linear-gradient(180deg,#f5f7fa,#e2e6ee)!important;filter:none!important}
-body[data-ui=ds] #bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='9' y='9' width='66' height='66' rx='16' fill='white' fill-opacity='.72'/><rect x='9' y='9' width='66' height='66' rx='16' fill='none' stroke='%23000' stroke-opacity='.04'/></svg>")!important;opacity:1!important;display:block!important}
-body[data-ui=ds] #bg::after,body[data-ui=ds] #bg i{display:none}
-body[data-ui=ds] .glass,body[data-ui=ds] #rail{background:var(--glass);border:1px solid #fff;box-shadow:0 8px 22px rgba(30,40,70,.08),inset 0 1px 0 #fff}
-body[data-ui=ds] .btn,body[data-ui=ds] .fab,body[data-ui=ds] .pill.on,body[data-ui=ds] .dchip.on,body[data-ui=ds] .ico.on,body[data-ui=ds] .opt.on,body[data-ui=ds] .gchip.on,body[data-ui=ds] .daycol.today h3{background:var(--ac);color:#fff;border-color:transparent;text-shadow:0 1px 1px rgba(0,0,0,.2);box-shadow:0 4px 12px rgba(30,40,70,.18)}
-body[data-ui=ds] .btn.ghost,body[data-ui=ds] .pill,body[data-ui=ds] .dchip,body[data-ui=ds] .sbtn,body[data-ui=ds] .fbtn,body[data-ui=ds] .chip,body[data-ui=ds] .gchip{background:rgba(255,255,255,.85);color:var(--ink);border:1px solid #fff;text-shadow:none;box-shadow:0 2px 8px rgba(30,40,70,.08)}
-body[data-ui=ds] .btn.danger{background:#e5484d;color:#fff}
-body[data-ui=ds] .ev,body[data-ui=ds] .card,body[data-ui=ds] .post,body[data-ui=ds] .opt,body[data-ui=ds] .wg{background:rgba(255,255,255,.85);border:1px solid #fff;color:var(--ink);box-shadow:0 3px 10px rgba(30,40,70,.07)}
-body[data-ui=ds] .ev.k-eval{border-left:5px solid #e5484d}.ds-x{}
-body[data-ui=ds] input,body[data-ui=ds] textarea,body[data-ui=ds] select{background:var(--field);color:var(--ink);border:1px solid rgba(0,0,0,.08)}
-body[data-ui=ds] #sheet{background:var(--sheetbg);color:var(--ink);border:1px solid #fff}
-body[data-ui=ds] #toast{background:var(--ac);color:#fff}
-body[data-ui=ds] .sub,body[data-ui=ds] small{color:var(--ink2)}
-body[data-ui=ds] #rlabel{color:var(--ink)!important}
-body[data-ui=ds] #modal{background:rgba(230,234,242,.55)}
+/* v14 base */
 /* rangée de réglages simples */
 .wknav{display:flex;align-items:center;gap:6px;font-weight:800;font-size:18px}
 .top .status .btn.sm{padding:7px 12px}
@@ -462,4 +446,34 @@ body[data-ui=ds] #modal{background:rgba(230,234,242,.55)}
 .page.fromcube{animation:fade .16s ease-out both!important}
 .ev,.card,.post{animation:none!important}
 .dchip,.pill,.btn,.ico,.fab{transition-duration:.12s!important}
-body[data-ui=ds] .glass,body[data-ui=ds] .panel,body[data-ui=ds] #rail{background:rgba(255,255,255,.55)!important}
+
+/* ===== v15 : thème « portable » (par défaut) : beige / gris nacré, couches haut-bas, boutons biseautés ===== */
+body[data-ui=ds]{--bg1:#ece9e2;--bg2:#d5d1c6;--tile:#f2f0ea;--panel:#efece4;--card:#fbfaf6;--bezel:#cdc8bd;--ink:#4a4945;--ink2:#8b877e;--sel:#2fb3e6;--field:#fbfaf6;--shade:rgba(80,70,50,.20);--hi:rgba(255,255,255,.7);--ac:rgb(var(--hue));--r:20px;--glass:var(--panel);--glass2:var(--card);--line:var(--bezel);--sheetbg:var(--panel);--accent-ink:var(--ink);color:var(--ink);text-shadow:none}
+body[data-ui=ds][data-mode=dark]{--bg1:#343436;--bg2:#1a1a1c;--tile:#3a3a3d;--panel:#262629;--card:#39393d;--bezel:#111113;--ink:#ecebe8;--ink2:#a2a19c;--sel:#35e0e8;--field:#2b2b2f;--shade:rgba(0,0,0,.55);--hi:rgba(255,255,255,.12)}
+body[data-ui=ds] #bg{background:radial-gradient(110% 30% at 50% 0%,rgba(var(--hue),.20),transparent 75%),linear-gradient(180deg,var(--bg1),var(--bg2))!important;filter:none!important}
+body[data-ui=ds] #bg::before{display:block!important;opacity:1!important;background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='8' y='8' width='68' height='68' rx='15' fill='%23f2f0ea'/><rect x='8.5' y='8.5' width='67' height='67' rx='14.5' fill='none' stroke='%23000' stroke-opacity='.07'/><path d='M16 10.5h52' stroke='%23fff' stroke-opacity='.9' stroke-linecap='round'/></svg>")!important}
+body[data-ui=ds][data-mode=dark] #bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='8' y='8' width='68' height='68' rx='15' fill='%23393a3d'/><rect x='8.5' y='8.5' width='67' height='67' rx='14.5' fill='none' stroke='%23fff' stroke-opacity='.10'/><path d='M16 10.5h52' stroke='%23fff' stroke-opacity='.16' stroke-linecap='round'/></svg>")!important}
+body[data-ui=ds] #bg::after,body[data-ui=ds] #bg i{display:none}
+/* couche du bas : cadre crème avec biseau */
+body[data-ui=ds] .glass,body[data-ui=ds] .panel,body[data-ui=ds] #rail,body[data-ui=ds] .info{background:color-mix(in srgb,var(--panel) 92%,transparent)!important;border:1px solid var(--bezel);box-shadow:inset 0 1px 0 var(--hi),0 6px 14px var(--shade);backdrop-filter:none}
+body[data-ui=ds] .top{padding-bottom:8px;border-bottom:1px solid var(--bezel)}
+/* boutons : biseautés comme une console */
+body[data-ui=ds] .btn,body[data-ui=ds] .fab{background:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,0) 55%),var(--ac);color:#fff;border:1px solid rgba(0,0,0,.22);box-shadow:0 2px 0 rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.5);text-shadow:0 1px 0 rgba(0,0,0,.28)}
+body[data-ui=ds] .btn:active,body[data-ui=ds] .fab:active{transform:translateY(2px);box-shadow:0 0 0 rgba(0,0,0,.2)}
+body[data-ui=ds] .btn.danger{background:linear-gradient(180deg,rgba(255,255,255,.3),transparent 55%),#d9534f}
+body[data-ui=ds] .btn.ghost,body[data-ui=ds] .pill,body[data-ui=ds] .dchip,body[data-ui=ds] .sbtn,body[data-ui=ds] .fbtn,body[data-ui=ds] .chip,body[data-ui=ds] .gchip,body[data-ui=ds] .ico{background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 86%,var(--bezel)));color:var(--ink);border:1px solid var(--bezel);box-shadow:0 2px 0 var(--bezel),inset 0 1px 0 var(--hi);text-shadow:none}
+body[data-ui=ds] .pill.on,body[data-ui=ds] .dchip.on,body[data-ui=ds] .opt.on,body[data-ui=ds] .gchip.on,body[data-ui=ds] .ico.on{background:var(--card);color:var(--ink);border:2px solid var(--sel);box-shadow:0 0 0 3px color-mix(in srgb,var(--sel) 30%,transparent),0 2px 0 var(--bezel);transform:none}
+body[data-ui=ds] .daycol.today h3{background:var(--ac);color:#fff}
+body[data-ui=ds] .ev,body[data-ui=ds] .card,body[data-ui=ds] .post,body[data-ui=ds] .opt,body[data-ui=ds] .wg{background:var(--card);border:1px solid var(--bezel);color:var(--ink);box-shadow:0 2px 0 var(--bezel),0 5px 10px var(--shade)}
+body[data-ui=ds] .ev.k-eval{border-left:5px solid #d9534f;background:var(--card)}
+body[data-ui=ds] input,body[data-ui=ds] textarea,body[data-ui=ds] select{background:var(--field);color:var(--ink);border:1px solid var(--bezel);box-shadow:inset 0 2px 4px var(--shade)}
+body[data-ui=ds] #sheet{background:var(--panel);color:var(--ink);border:1px solid var(--bezel);box-shadow:0 14px 40px var(--shade)}
+body[data-ui=ds] #toast{background:var(--card);color:var(--ink);border:2px solid var(--sel);text-shadow:none}
+body[data-ui=ds] .sub,body[data-ui=ds] small,body[data-ui=ds] .meta{color:var(--ink2)}
+body[data-ui=ds] #rlabel,body[data-ui=ds] .tlabel,body[data-ui=ds] h1,body[data-ui=ds] h2,body[data-ui=ds] h3{color:var(--ink)!important;text-shadow:none}
+body[data-ui=ds] #modal{background:rgba(20,20,22,.4)}
+body[data-ui=ds] hr.sep{border-color:var(--bezel)}
+body[data-ui=ds] .ev.k-eval,body[data-ui=ds] .ev.k-event,body[data-ui=ds] .ev.k-linked,body[data-ui=ds] .ev.cut{background:var(--card)!important;color:var(--ink)}
+body[data-ui=ds] .ev.k-event{border-left:5px solid #e0a030}body[data-ui=ds] .ev.k-linked{border-left:5px solid var(--sel)}
+body[data-ui=ds] .ev small,body[data-ui=ds] .ev span{color:var(--ink2)}
+.danger-t{color:#d9534f!important}
