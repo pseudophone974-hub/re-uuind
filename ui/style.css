@@ -477,3 +477,34 @@ body[data-ui=ds] .ev.k-eval,body[data-ui=ds] .ev.k-event,body[data-ui=ds] .ev.k-
 body[data-ui=ds] .ev.k-event{border-left:5px solid #e0a030}body[data-ui=ds] .ev.k-linked{border-left:5px solid var(--sel)}
 body[data-ui=ds] .ev small,body[data-ui=ds] .ev span{color:var(--ink2)}
 .danger-t{color:#d9534f!important}
+
+/* ===== v16 : un seul écran (cadre crème), listes à icônes, barre d'action en bas ===== */
+.bdg{display:none}
+body[data-ui=ds]{--bg1:#e6e2d8;--bg2:#cfcabd}
+body[data-ui=ds] #bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='8' y='8' width='68' height='68' rx='15' fill='%23e9e6de'/><rect x='8.5' y='8.5' width='67' height='67' rx='14.5' fill='none' stroke='%23000' stroke-opacity='.06'/><path d='M16 10.5h52' stroke='%23fff' stroke-opacity='.55' stroke-linecap='round'/></svg>")!important}
+body[data-ui=ds][data-mode=dark] #bg::before{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='84' height='84'><rect x='8' y='8' width='68' height='68' rx='15' fill='%23393a3d'/><rect x='8.5' y='8.5' width='67' height='67' rx='14.5' fill='none' stroke='%23fff' stroke-opacity='.10'/><path d='M16 10.5h52' stroke='%23fff' stroke-opacity='.16' stroke-linecap='round'/></svg>")!important}
+body[data-ui=ds] main{background:var(--panel);border:2px solid var(--bezel);border-radius:24px;box-shadow:inset 0 2px 0 var(--hi),0 10px 24px var(--shade);overflow:hidden;gap:0}
+body[data-ui=ds] .page{gap:0}
+body[data-ui=ds] .top{margin:0;padding:10px 14px;background:linear-gradient(180deg,var(--card),var(--panel));border-bottom:2px solid var(--bezel)}
+body[data-ui=ds] .panel,body[data-ui=ds] .glass.panel{background:transparent!important;border:0;box-shadow:none;border-radius:0;padding:12px 14px}
+body[data-ui=ds] .nextline{padding:8px 14px;border-bottom:1px solid var(--bezel)}
+/* onglets : une bande à séparateurs, l'actif est souligné de bleu */
+body[data-ui=ds] .pills{padding:0!important;gap:0;background:var(--panel);border-bottom:2px solid var(--bezel);-webkit-mask-image:none;mask-image:none;overflow:hidden}
+body[data-ui=ds] .pills .pill{flex:1;border-radius:0;border:0;border-right:1px solid var(--bezel);background:transparent;box-shadow:none;padding:13px 4px;font-weight:800;font-size:14px}
+body[data-ui=ds] .pills .pill:last-child{border-right:0}
+body[data-ui=ds] .pills .pill.on{background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--sel) 20%,transparent));box-shadow:inset 0 -4px 0 var(--sel);border:0;border-right:1px solid var(--bezel);color:var(--ink)}
+/* lignes à grosse icône : comme une liste de logiciels */
+body[data-ui=ds] .bdg{display:grid;place-items:center;width:54px;height:54px;border-radius:14px;font-style:normal;font-size:26px;text-shadow:none;background:linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0) 55%),var(--ac);border:1px solid rgba(0,0,0,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 2px 0 rgba(0,0,0,.2)}
+body[data-ui=ds] .ev,body[data-ui=ds] .card{display:grid;grid-template-columns:54px 1fr;column-gap:12px;align-items:center;padding:10px 12px;border-radius:16px;margin-bottom:8px}
+body[data-ui=ds] .ev>*,body[data-ui=ds] .card>*{grid-column:2}
+body[data-ui=ds] .ev>.bdg,body[data-ui=ds] .card>.bdg{grid-column:1;grid-row:1 / span 6;align-self:center}
+body[data-ui=ds] .ev.k-eval .bdg{background:linear-gradient(180deg,rgba(255,255,255,.4),transparent 55%),#d9534f}
+body[data-ui=ds] .ev.k-event .bdg{background:linear-gradient(180deg,rgba(255,255,255,.4),transparent 55%),#e0a030}
+body[data-ui=ds] .ev.k-eval{border-left:1px solid var(--bezel)}
+body[data-ui=ds] .ev:active,body[data-ui=ds] .card:active{box-shadow:0 0 0 3px color-mix(in srgb,var(--sel) 45%,transparent),0 2px 0 var(--bezel)}
+/* le + devient la barre d'action du bas */
+body[data-ui=ds] .fab{position:static!important;width:auto;height:50px;margin:10px 0 2px;border-radius:14px;font-size:0;display:flex;align-items:center;justify-content:center;flex:none;transform:none}
+body[data-ui=ds] .fab::after{content:'＋  Ajouter';font-size:17px;font-weight:800}
+body[data-ui=ds] #p-social .fab::after{content:'＋  Publier'}
+body[data-ui=ds] #p-sport .fab::after{content:'＋  Ajouter'}
+body[data-ui=ds] .info{border-radius:0;border:0;border-top:2px solid var(--bezel);box-shadow:none}

@@ -110,10 +110,13 @@ const Ring = (() => {
   new ResizeObserver(measure).observe(root); measure();
   const step = n => { target = snap(target) + n * STEP; spring = true; Sound.play('swoosh'); kick(); };
   const centerIdx = () => { let bi = 0; pos.forEach((p, i) => { if (p.d > pos[bi].d) bi = i; }); return bi; };
+  const hitAny = e => { const r = root.getBoundingClientRect(), px = e.clientX - r.left; let b = -1, bd = 1e9; pos.forEach((p, i) => { if (!p || p.d < 0.2) return; const dd = Math.abs(px - p.x); if (dd < bd) { bd = dd; b = i; } }); return b; };
+  const isCentered = i => { const r = ((i * STEP + snap(target)) % 360 + 360) % 360; return r < 1 || r > 359; };
+  const centerOn = i => { const cur = snap(target), c = [-360, 0, 360].map(b => b - i * STEP).sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur))[0]; target = c; spring = true; Sound.play('swoosh'); kick(); };
   const hitCenter = e => { const r = root.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top + PAD, i = centerIdx(), p = pos[i]; return p && p.d > 0.9 && Math.hypot(px - p.x, py - p.y) < p.size * 0.66 ? i : -1; };
   let down = null;
   root.addEventListener('pointerdown', e => {
-    root.setPointerCapture(e.pointerId); const hi = hitCenter(e);
+    root.setPointerCapture(e.pointerId); const ha = hitAny(e), hi = ha >= 0 && isCentered(ha) ? ha : -1;
     down = { lx: e.clientX, lt: e.timeStamp, sx: e.clientX, moved: false, vel: 0, hi };
     if (hi >= 0) { st[hi].pt = 1; kick(); }
     spring = false;
@@ -131,8 +134,9 @@ const Ring = (() => {
     if (!down) return; const d = down; down = null; if (d.hi >= 0 && !st[d.hi].lt) st[d.hi].pt = 0;
     if (!d.moved) {
       if (e.type === 'pointercancel') return kick();
-      if (d.hi >= 0) return launch(d.hi);
-      return step(e.clientX > root.getBoundingClientRect().left + W / 2 ? -1 : 1); // bord droit : tourne d'une icône
+      if (d.hi >= 0) { angle = target; v = 0; spring = false; draw(); return launch(d.hi); }
+      const t = hitAny(e); if (t >= 0) return isCentered(t) ? (angle = target, v = 0, spring = false, draw(), launch(t)) : centerOn(t);
+      return step(e.clientX > root.getBoundingClientRect().left + W / 2 ? -1 : 1);
     }
     v = Math.max(-900, Math.min(900, d.vel)); target = snap(angle + v * 0.13); spring = true; Sound.play('pop'); navigator.vibrate?.(8); kick();
   };
@@ -303,9 +307,9 @@ function pollFor(ev) { if (!ev.source?.startsWith('class:')) return null; const 
 const kindCls = ev => ev.virtual ? '' : ev.kind === 'eval' ? 'k-eval' : ev.kind === 'event' ? 'k-event' : ev.links?.length ? 'k-linked' : '';
 function evHTML(ev, date) {
   const p = pollFor(ev), tot = p ? p.yes.length + p.no.length : 0;
-  return `<div class="ev ${ev.virtual ? 'cut' : ''} ${kindCls(ev)} ${ui.selMode && ui.sel.has(ev.id) ? 'picked' : ''} ${ui.selMode && !ev.virtual ? 'pickable' : ''}" data-ev="${ev.id}" data-date="${iso(date)}"><b>${esc(ev.title)}</b><small>${ev.start ? `${ev.start}${ev.end ? ' – ' + ev.end : ''}` : ''}${ev.note ? ' ' + esc(ev.note) : ''}</small>${ev.kind === 'eval' ? '<div class="chip" style="margin-top:4px">📝 Évaluation</div>' : ev.kind === 'event' ? '<div class="chip" style="margin-top:4px">⭐ Événement</div>' : ''}${ev.links?.length ? `<div class="chip" style="margin-top:4px">📎 ${ev.links.length}</div>` : ''}${ev.need ? `<div class="chip" style="margin-top:4px">🎒 ${esc(ev.need)}</div>` : ''}${p ? `<div class="vote"><span class="chip">🗳 ${p.yes.length}✓ ${p.no.length}✗${tot ? ` · ${p.yes.length >= p.no.length ? 'Oui' : 'Non'}` : ''}</span></div>` : ''}</div>`;
+  return `<div class="ev ${ev.virtual ? 'cut' : ''} ${kindCls(ev)} ${ui.selMode && ui.sel.has(ev.id) ? 'picked' : ''} ${ui.selMode && !ev.virtual ? 'pickable' : ''}" data-ev="${ev.id}" data-date="${iso(date)}"><i class="bdg">${ev.virtual ? '✂️' : ev.kind === 'eval' ? '📝' : ev.kind === 'event' ? '⭐' : '📘'}</i><b>${esc(ev.title)}</b><small>${ev.start ? `${ev.start}${ev.end ? ' – ' + ev.end : ''}` : ''}${ev.note ? ' ' + esc(ev.note) : ''}</small>${ev.kind === 'eval' ? '<div class="chip" style="margin-top:4px">📝 Évaluation</div>' : ev.kind === 'event' ? '<div class="chip" style="margin-top:4px">⭐ Événement</div>' : ''}${ev.links?.length ? `<div class="chip" style="margin-top:4px">📎 ${ev.links.length}</div>` : ''}${ev.need ? `<div class="chip" style="margin-top:4px">🎒 ${esc(ev.need)}</div>` : ''}${p ? `<div class="vote"><span class="chip">🗳 ${p.yes.length}✓ ${p.no.length}✗${tot ? ` · ${p.yes.length >= p.no.length ? 'Oui' : 'Non'}` : ''}</span></div>` : ''}</div>`;
 }
-const SCHED_F = [['all', '🗓 Tout afficher', 'Cours, perso et sport ensemble'], ['pro', '🎓 Cours seulement', 'Ton emploi du temps de cours / travail'], ['perso', '🏠 Perso seulement', 'Sorties, rendez-vous, sport'], ['quick', '⚡ Rappels rapides', 'Les petites choses à ne pas oublier']];
+const SCHED_F = [['all', '🗓 Tout afficher', 'Cours et perso ensemble'], ['pro', '🎓 Cours seulement', 'Ton emploi du temps de cours / travail'], ['perso', '🏠 Perso seulement', 'Sorties et rendez-vous'], ['quick', '⚡ Rappels rapides', 'Les petites choses à ne pas oublier']];
 
 const isDS = () => get().settings.ui !== 'classic';
 const SCHED_P = [['all', 'Tout'], ['pro', '🎓 Cours'], ['perso', '🏠 Perso'], ['quick', '⚡ Rappels']];
@@ -328,7 +332,7 @@ async function renderSched() {
     const notes = s.notes.filter(n => n.quick).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     body = `<div class="scroll">${notes.length ? '<div class="cards">' + notes.map(noteCard).join('') + '</div>' : `<div class="empty"><big>⚡</big>Aucune note rapide.<br>Touche ＋ puis « Rappel rapide », ou coche « Me le rappeler dans l'agenda » dans une note.</div>`}</div>`;
   } else {
-    const evs = [...s.events.filter(e => isDS() ? (ui.cat === 'all' ? ['pro', 'perso'].includes(e.cat) : e.cat === ui.cat) : ui.cat === 'all' ? ['pro', 'perso', 'sport'].includes(e.cat) : e.cat === ui.cat || (ui.cat === 'perso' && e.cat === 'sport')).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' || ui.cat === 'all' ? virtualEvents() : [])];
+    const evs = [...s.events.filter(e => ui.cat === 'all' ? ['pro', 'perso'].includes(e.cat) : e.cat === ui.cat).map(e => e.cat === 'sport' ? { ...e, title: '🏋️ ' + e.title } : e), ...(ui.cat === 'perso' || ui.cat === 'all' ? virtualEvents() : [])];
     body = `<div class="daystrip">${days.map((d, i) => `<button class="dchip ${ui.selDay === i ? 'on' : ''} ${iso(d) === today ? 'today' : ''}" data-day="${i}">${DAYS[i]}<small>${d.getDate()}</small></button>`).join('')}</div>
     <div class="week">${days.map((d, i) => {
       const list = evs.filter(e => occursOn(e, d)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
@@ -536,7 +540,7 @@ function bindVotes(root) {
 // ---------- notes ----------
 function noteCard(n) {
   const holdable = n.origin ? 'data-origin="1"' : '';
-  return `<div class="card" data-note="${n.id}" ${holdable}><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.quick && !n.date && !n.stop ? '<span class="chip">🌙 chaque soir</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
+  return `<div class="card" data-note="${n.id}" ${holdable}><i class="bdg">${n.origin ? '📥' : n.mode === 'note' ? '⚡' : '📝'}</i><h3>${n.origin ? '📥 ' : n.mode === 'note' ? '⚡ ' : '📝 '}${esc(n.title || (n.body || '').split('\n')[0].slice(0, 40) || 'Sans titre')}</h3><p>${esc((n.body || '').slice(0, 220))}</p><div class="meta">${n.date ? `<span class="chip">📅 ${fmtDate(n.date)}</span>` : ''}${n.quick ? '<span class="chip">⚡ rapide</span>' : ''}${n.quick && !n.date && !n.stop ? '<span class="chip">🌙 chaque soir</span>' : ''}${n.origin ? `<span class="chip">${esc(n.origin.app)}</span>` : ''}${n.blob ? '<span class="chip">📎 fichier</span>' : ''}</div></div>`;
 }
 const NOTES_F = [['all', '🗂 Tout afficher', 'Notes, cours et documents'], ['note', '⚡ Notes rapides', 'Petites choses à retenir'], ['text', '📝 Notes de cours', 'Cours, leçons, textes longs'], ['doc', '📎 Documents', 'PDF, photos, fichiers Word…']];
 const NOTES_P = [['all', 'Tout'], ['note', '⚡ Rapides'], ['text', '📝 Cours'], ['doc', '📎 Docs']];
@@ -549,7 +553,7 @@ function renderNotes() {
     return;
   }
   const notes = s.notes.filter(n => f === 'all' || f === n.mode).map(n => ({ t: n.created || 0, h: noteCard(n) }));
-  const docs = f === 'all' || f === 'doc' ? s.docs.map(d => ({ t: d.added || d.created || 0, h: `<div class="card" data-doc="${d.id}"><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>` })) : [];
+  const docs = f === 'all' || f === 'doc' ? s.docs.map(d => ({ t: d.added || d.created || 0, h: `<div class="card" data-doc="${d.id}"><i class="bdg">${docIcon(d)}</i><h3>${docIcon(d)} ${esc(d.name)}</h3><div class="meta"><span class="chip">${esc(d.tag || 'Document')}</span><span class="chip">${(d.size / 1024).toFixed(0)} Ko</span></div></div>` })) : [];
   const items = (f === 'doc' ? docs : [...notes, ...docs]).sort((a, b) => b.t - a.t);
   const empty = { all: 'Rien pour l\'instant.<br>Touche <b>＋</b> pour écrire une note ou ajouter un document.', note: 'Aucune note rapide.', text: 'Aucune note de cours.', doc: 'Aucun document.<br>Touche <b>＋</b> → « Ajouter un fichier ».' }[f];
   P.innerHTML = topbar('Notes', '<button class="fbtn" data-nback>✏️ Écrire</button>') + `<div class="pills">${NOTES_P.map(([k, l]) => `<button class="pill sm ${f === k ? 'on' : ''}" data-nf="${k}">${l}</button>`).join('')}</div><div class="glass panel" style="position:relative;overflow:hidden"><div class="scroll">${items.length ? '<div class="cards">' + items.map(x => x.h).join('') + '</div>' : `<div class="empty"><big>📝</big>${empty}</div>`}</div><button class="fab" data-nadd aria-label="Ajouter">+</button><div class="editor" id="editor"></div></div>`;
@@ -1193,7 +1197,7 @@ const BG_PAT = { squares: ['Carrés arrondis', "<rect x='3' y='3' width='40' hei
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
 function applyBg() {
   document.body.dataset.ui = isDS() ? 'ds' : 'classic';
-  { const m = get().settings.mode || 'auto'; document.body.dataset.mode = m === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m; }
+  { const m = get().settings.mode || 'auto'; document.body.dataset.mode = m === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m; try { Perf.stages.forEach(x => x.noBack = isDS() && document.body.dataset.mode === 'light'); } catch { /* */ } }
   const b = get().settings.bg || {}, col = b.colors || {}, pat = BG_PAT[b.pattern] ? b.pattern : 'squares', sty = b.style || 'glow';
   let css = BG_APPS.map(([k, , d]) => `body[data-tab=${k}]{--hue:${hex2rgb(col[k] || d)}}`).join('');
   const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };
@@ -1206,7 +1210,7 @@ function applyBg() {
 function bgSettingsHTML(s) {
   const b = s.settings.bg || {}, col = b.colors || {};
   const sel = (id, cur, opts) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  return `<h3>Style</h3><div class="field"><label>Interface</label>${sel('ui-style', isDS() ? 'ds' : 'classic', [['ds', 'Portable · beige et gris (par défaut)'], ['classic', 'Classique · avec le sport dans l\'agenda']])}</div><h3>Fond d'écran</h3>${isDS() ? `<div class="field"><label>Thème</label>${sel('ui-mode', s.settings.mode || 'auto', [['auto', 'Auto (comme ton téléphone)'], ['light', 'Clair'], ['dark', 'Sombre']])}</div>` : `<div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>`}
+  return `<h3>Style</h3><div class="field"><label>Interface</label>${sel('ui-style', isDS() ? 'ds' : 'classic', [['ds', 'Portable · beige et gris (par défaut)'], ['classic', 'Classique']])}</div><h3>Fond d'écran</h3>${isDS() ? `<div class="field"><label>Thème</label>${sel('ui-mode', s.settings.mode || 'auto', [['auto', 'Auto (comme ton téléphone)'], ['light', 'Clair'], ['dark', 'Sombre']])}</div>` : `<div class="field"><label>Motif</label>${sel('bg-pat', b.pattern || 'squares', Object.entries(BG_PAT).map(([k, v]) => [k, v[0]]))}</div>`}
   ${isDS() ? '' : `<div class="field"><label>Type de fond</label>${sel('bg-sty', b.style || 'glow', [['glow', 'Halo en haut'], ['gradient', 'Dégradé'], ['aurora', 'Aurore'], ['flat', 'Uni teinté']])}</div>`}
   <div class="field"><label>Couleur de chaque app</label><div class="bgcols">${BG_APPS.map(([k, l, d]) => `<button type="button" class="bgc" data-bgc="${k}" data-def="${d}"><i class="bgsw" style="--c:${col[k] || d}"></i><span>${l}</span></button>`).join('')}</div></div>
   <button class="btn ghost sm" id="bg-reset">↺ Remettre le fond par défaut</button><br><br>`;
@@ -1478,7 +1482,6 @@ function widgetsHTML() {
   return `<div class="widgets">
     <div class="wg" data-wg="sched"><small>Prochain cours</small>${nxt ? `<b>${esc(nxt.e.title)}</b><span>${rel(nxt.i)} · ${esc(nxt.e.start)}</span>` : '<b>—</b><span>Rien de prévu</span>'}</div>
     <div class="wg red" data-wg="sched"><small>Prochaine évaluation</small>${ev ? `<b>${esc(ev.e.title)}</b><span>${ev.i === 0 ? "C'est aujourd'hui !" : 'J-' + ev.i}</span>` : '<b>—</b><span>Aucune</span>'}</div>
-    <div class="wg green" data-wg="sport"><small>Eau</small><b>${(w / 1000).toFixed(1)} / ${(wt / 1000).toFixed(1)} L</b><i class="wbar"><u style="width:${Math.min(100, Math.round(w / wt * 100))}%"></u></i></div>
     <div class="wg blue" data-wg="msg"><small>Messages</small><b>${un || 'Aucun'}</b><span>${un ? 'non lu' + (un > 1 ? 's' : '') : 'à jour'}${q ? ` · ⚡ ${q} note${q > 1 ? 's' : ''} rapide${q > 1 ? 's' : ''}` : ''}</span></div></div>`;
 }
 document.addEventListener('click', e => { const w = e.target.closest('[data-wg]'); if (!w) return; const k = w.dataset.wg; if (k === 'msg') { ui.sTab = 'msg'; go('social'); } else go(k); });
