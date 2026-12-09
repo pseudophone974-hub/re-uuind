@@ -11,6 +11,16 @@ const MAX_FILE = 25 * 1024 * 1024, CHUNK = 524288, USER_QUOTA = 250 * 1024 * 102
 const HEX64 = /^[0-9a-f]{64}$/, FID = /^[a-zA-Z0-9-]{8,40}$/, CONV = /^(dm:[a-z0-9_]{2,20}:[a-z0-9_]{2,20}|ch:[a-z0-9_-]{2,24})$/;
 const okImg = (u, cap) => typeof u === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u) && u.length <= cap;
 
+const GRP = /^[A-Za-z0-9 _.-]{1,12}$/;
+function cleanGroups(g) { return [...new Set((Array.isArray(g) ? g : []).map(x => clip(x, 12).trim()).filter(x => GRP.test(x)))].slice(0, 16); }
+function cleanClassEvents(list, groups) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 600).map(e => {
+    let g = Array.isArray(e.grp) ? e.grp.filter(x => x === '*' || groups.includes(x)) : ['*']; if (!g.length || g.includes('*')) g = ['*'];
+    return { id: clip(e.id, 24) || rid(), title: clip(e.title, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : null, start: clip(e.start, 5), end: clip(e.end, 5), repeat: ['weekly', 'monthly', 'yearly', 'none'].includes(e.repeat) ? e.repeat : 'none', kind: ['cours', 'eval', 'event'].includes(e.kind) ? e.kind : 'cours', room: clip(e.room, 40), grp: g };
+  }).filter(e => e.title && e.date);
+}
+const scopeStr = (scope, groups) => { const g = (Array.isArray(scope) ? scope : []).filter(x => groups.includes(x)); return !g.length || scope.includes('*') ? '*' : ',' + g.join(',') + ','; };
 function cleanSchedule(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_SCHEDULE).map(e => ({ id: clip(e.id, 20) || rid(), cat: 'pro', title: clip(e.title, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : null, start: clip(e.start, 5), end: clip(e.end, 5), repeat: ['weekly', 'monthly', 'yearly', 'none'].includes(e.repeat) ? e.repeat : 'weekly', need: clip(e.need, 60) })).filter(e => e.title && e.date);
@@ -104,19 +114,13 @@ export default {
         const h = mt[1], u = await DB.prepare('SELECT handle,emoji,avatar,share,seen FROM users WHERE handle=?').bind(h).first(); if (!u) return err('Introuvable', 404);
         const f = await DB.prepare('SELECT COUNT(*) c FROM follows WHERE followee=?').bind(h).first();
         const fd = me ? await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(me, h).first() : null;
-        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, canCopy: !!u.share && me !== h });
+        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, canCopy: false });
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)\/follow$/)) && m === 'POST') {
         const h = mt[1], who = need(); if (h === who) return err('Impossible');
         const ex = await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(who, h).first();
         if (ex) await DB.prepare('DELETE FROM follows WHERE follower=? AND followee=?').bind(who, h).run(); else await DB.prepare('INSERT INTO follows VALUES(?,?)').bind(who, h).run();
         return json({ followed: !ex });
-      }
-      if ((mt = path.match(/^\/users\/([a-z0-9_]+)\/schedule$/)) && m === 'GET') {
-        need(); const u = await DB.prepare('SELECT share,schedule FROM users WHERE handle=?').bind(mt[1]).first();
-        if (!u) return err('Introuvable', 404); if (!u.share) return err("Cette personne n'autorise pas la copie", 403);
-        if (me !== mt[1]) await DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(me, mt[1]).run(); // copier = rejoindre le groupe (pour voter)
-        return json(JSON.parse(u.schedule || '[]'));
       }
       if (path === '/me/avatar' && m === 'POST') {
         const who = need(); if (!okImg(body.avatar, 60000)) return err('Photo invalide ou trop lourde');
@@ -135,8 +139,12 @@ export default {
       }
       if (path === '/posts' && m === 'POST') {
         await DB.batch([DB.prepare('DELETE FROM posts WHERE t<?').bind(Date.now() - 48 * 3600e3), DB.prepare('DELETE FROM likes WHERE post_id NOT IN (SELECT id FROM posts)')]);
-        const who = need(), type = body.type === 'schedule' ? 'schedule' : 'text', caption = clip(body.caption, 500);
-        const payload = type === 'schedule' ? JSON.stringify(cleanSchedule(body.payload)) : null; const id = rid();
+        const who = need(), type = body.type === 'class' ? 'class' : 'text', caption = clip(body.caption, 500); let payload = null; const id = rid();
+        if (type === 'class') {
+          const c = await DB.prepare('SELECT id,code,name,groups,owner,data FROM classes WHERE id=?').bind(clip(body.classId, 16)).first(); if (!c) return err('Classe introuvable', 404);
+          if (c.owner !== who && !(await DB.prepare('SELECT 1 x FROM members WHERE class_id=? AND user=?').bind(c.id, who).first())) return err('Tu ne fais pas partie de cette classe', 403);
+          payload = JSON.stringify({ classId: c.id, code: c.code, name: c.name, groups: JSON.parse(c.groups), n: JSON.parse(c.data).length, owner: c.owner });
+        }
         const images = (Array.isArray(body.images) ? body.images : []).filter(u => okImg(u, 360000)).slice(0, 3);
         if (!caption && !images.length && type === 'text') return err('Publication vide');
         await DB.prepare('INSERT INTO posts(id,user,type,caption,payload,t,images) VALUES(?,?,?,?,?,?,?)').bind(id, who, type, caption, payload, Date.now(), images.length ? JSON.stringify(images) : null).run();
@@ -147,6 +155,77 @@ export default {
         if (ex) await DB.prepare('DELETE FROM likes WHERE post_id=? AND user=?').bind(mt[1], who).run(); else await DB.prepare('INSERT INTO likes VALUES(?,?)').bind(mt[1], who).run();
         return json({ liked: !ex });
       }
+      // --- classes : emplois du temps partagés par groupe (ex. GCCB1, groupes A1 A2 B1 B2) ---
+      const classOf = async id => { const c = await DB.prepare('SELECT * FROM classes WHERE id=?').bind(clip(id, 16)).first(); if (!c) throw Object.assign(new Error('Classe introuvable'), { status: 404 }); c.groups = JSON.parse(c.groups); c.events = JSON.parse(c.data); delete c.data; return c; };
+      const memberOf = async (cid, who) => (await DB.prepare('SELECT grp FROM members WHERE class_id=? AND user=?').bind(cid, who).first())?.grp;
+      const friends = async (a, b) => (await follows(a, b)) && (await follows(b, a));
+      if (path === '/classes' && m === 'POST') {
+        const who = need(), code = clip(body.code, 20).trim(), groups = cleanGroups(body.groups); if (!code) return err('Donne un nom court à la classe (ex : GCCB1)');
+        const n = await DB.prepare('SELECT COUNT(*) c FROM classes WHERE owner=?').bind(who).first(); if (n.c >= 30) return err('30 classes maximum');
+        const id = rid(), ev = cleanClassEvents(body.events, groups);
+        await DB.prepare('INSERT INTO classes(id,code,name,groups,owner,data,ver,t) VALUES(?,?,?,?,?,?,1,?)').bind(id, code, clip(body.name, 80), JSON.stringify(groups), who, JSON.stringify(ev), Date.now()).run();
+        return json({ id, ver: 1 });
+      }
+      if (path === '/me/classes' && m === 'GET') {
+        const who = need();
+        const r = await DB.prepare(`SELECT c.id,c.code,c.name,c.groups,c.owner,c.ver,c.t,m.grp FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=? ORDER BY c.t DESC`).bind(who, who, who).all();
+        return json(r.results.map(c => ({ ...c, groups: JSON.parse(c.groups) })));
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)$/)) && m === 'GET') {
+        const who = need(), c = await classOf(mt[1]); const n = await DB.prepare('SELECT COUNT(*) c FROM members WHERE class_id=?').bind(c.id).first();
+        return json({ ...c, members: n.c, myGrp: await memberOf(c.id, who) || null, mine: c.owner === who });
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/update$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who) return err('Seul le créateur peut publier la version officielle — propose plutôt la modification', 403);
+        const groups = body.groups ? cleanGroups(body.groups) : c.groups, ev = cleanClassEvents(body.events, groups);
+        await DB.prepare('UPDATE classes SET code=?,name=?,groups=?,data=?,ver=ver+1,t=? WHERE id=?').bind(clip(body.code || c.code, 20), clip(body.name ?? c.name, 80), JSON.stringify(groups), JSON.stringify(ev), Date.now(), c.id).run();
+        if (body.notify) await DB.prepare('INSERT INTO props(id,class_id,author,t,msg,data,official) VALUES(?,?,?,?,?,?,1)').bind(rid(), c.id, who, Date.now(), clip(body.msg, 200), JSON.stringify(ev)).run();
+        return json({ ver: c.ver + 1 });
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/join$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]), g = clip(body.grp, 12); if (!c.groups.includes(g)) return err('Groupe inconnu');
+        await DB.prepare('INSERT INTO members VALUES(?,?,?,?) ON CONFLICT(class_id,user) DO UPDATE SET grp=excluded.grp').bind(c.id, who, g, Date.now()).run();
+        return json({ ok: true });
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/leave$/)) && m === 'POST') {
+        const who = need(); await DB.prepare('DELETE FROM members WHERE class_id=? AND user=?').bind(clip(mt[1], 16), who).run(); return json({ ok: true });
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/propose$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner === who) return err('Tu es le créateur : publie directement la mise à jour');
+        if (!(await memberOf(c.id, who))) return err('Rejoins la classe avant de proposer une modification', 403);
+        await DB.prepare('DELETE FROM props WHERE t<?').bind(Date.now() - 30 * DAY).run();
+        await DB.prepare('INSERT INTO props(id,class_id,author,t,msg,data,official) VALUES(?,?,?,?,?,?,0)').bind(rid(), c.id, who, Date.now(), clip(body.msg, 200), JSON.stringify(cleanClassEvents(body.events, c.groups))).run();
+        return json({ ok: true });
+      }
+      if (path === '/me/proposals' && m === 'GET') {
+        const who = need(), since = +url.searchParams.get('since') || 0;
+        const r = await DB.prepare(`SELECT p.*,c.code,c.owner FROM props p JOIN classes c ON c.id=p.class_id WHERE p.t>? AND p.author<>? AND (c.owner=? OR p.class_id IN (SELECT class_id FROM members WHERE user=?)) ORDER BY p.t DESC LIMIT 40`).bind(since, who, who, who).all();
+        const out = [];
+        for (const p of r.results) { if (p.official || await friends(who, p.author)) out.push({ id: p.id, classId: p.class_id, code: p.code, author: p.author, t: p.t, msg: p.msg, official: !!p.official, events: JSON.parse(p.data) }); }
+        return json(out);
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/notes$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who && !(await memberOf(c.id, who))) return err('Rejoins la classe d\'abord', 403);
+        const text = clip(body.text, 600).trim(); if (!text) return err('Note vide');
+        await DB.prepare('INSERT INTO cnotes VALUES(?,?,?,?,?,?,?)').bind(rid(), c.id, scopeStr(body.scope, c.groups), clip(body.eventKey, 60), who, Date.now(), text).run();
+        return json({ ok: true });
+      }
+      if (path === '/me/classfeed' && m === 'GET') {
+        const who = need();
+        const mem = (await DB.prepare(`SELECT c.id,c.code,c.owner,m.grp FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=?`).bind(who, who, who).all()).results;
+        const notes = [], polls = [];
+        for (const c of mem) {
+          const all = c.owner === who && !c.grp, g = ',' + (c.grp || '') + ',';
+          const vis = sc => all || sc === '*' || sc.includes(g);
+          (await DB.prepare('SELECT * FROM cnotes WHERE class_id=? ORDER BY t DESC LIMIT 60').bind(c.id).all()).results.filter(n => vis(n.scope)).forEach(n => notes.push({ id: n.id, classId: c.id, code: c.code, scope: n.scope, eventKey: n.event_key, author: n.user, t: n.t, text: n.text }));
+          for (const p of (await DB.prepare("SELECT * FROM polls WHERE grp LIKE ? ORDER BY t DESC LIMIT 60").bind('c:' + c.id + ':%').all()).results) {
+            const sc = p.grp.slice(2 + c.id.length + 1); if (!vis(sc)) continue;
+            const v = await DB.prepare('SELECT user,v FROM votes WHERE poll_id=?').bind(p.id).all();
+            polls.push({ id: p.id, classId: c.id, code: c.code, scope: sc, eventKey: p.event_key, question: p.question, author: p.creator, t: p.t, yes: v.results.filter(x => x.v).map(x => x.user), no: v.results.filter(x => !x.v).map(x => x.user) });
+          }
+        }
+        return json({ notes, polls });
+      }
       // --- votes (« on a besoin des EPI ? ») ---
       if (path === '/polls' && m === 'GET') {
         const groups = (url.searchParams.get('groups') || '').split(',').filter(g => HANDLE.test(g)).slice(0, 20); if (!groups.length) return json([]);
@@ -156,13 +235,16 @@ export default {
         return json(out);
       }
       if (path === '/polls' && m === 'POST') {
-        const who = need(); const g = clip(body.group, 20);
-        if (g !== who) { const ok = await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(who, g).first(); if (!ok) return err('Suis ce groupe avant de poser une question', 403); }
-        const id = rid(); await DB.prepare('INSERT INTO polls VALUES(?,?,?,?,?,?)').bind(id, g, clip(body.eventKey, 60), clip(body.question, 160), who, Date.now()).run();
+        const who = need(); let g = clip(body.group, 20);
+        if (body.classId) { const c = await classOf(body.classId); if (c.owner !== who && !(await memberOf(c.id, who))) return err('Rejoins la classe d\'abord', 403); g = 'c:' + c.id + ':' + scopeStr(body.scope, c.groups); }
+        else if (g !== who) { const ok = await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(who, g).first(); if (!ok) return err('Suis ce groupe avant de poser une question', 403); }
+        const id = rid(); await DB.prepare('INSERT INTO polls VALUES(?,?,?,?,?,?)').bind(id, clip(g, 120), clip(body.eventKey, 60), clip(body.question, 160), who, Date.now()).run();
         return json({ id });
       }
       if ((mt = path.match(/^\/polls\/([a-z0-9]+)\/vote$/)) && m === 'POST') {
-        const who = need(); await DB.prepare('INSERT INTO votes VALUES(?,?,?) ON CONFLICT(poll_id,user) DO UPDATE SET v=excluded.v').bind(mt[1], who, body.v ? 1 : 0).run();
+        const who = need(), pl = await DB.prepare('SELECT grp FROM polls WHERE id=?').bind(mt[1]).first(); if (!pl) return err('Vote introuvable', 404);
+        if (pl.grp.startsWith('c:')) { const cid = pl.grp.split(':')[1], c = await DB.prepare('SELECT owner FROM classes WHERE id=?').bind(cid).first(); if (!c || (c.owner !== who && !(await memberOf(cid, who)))) return err('Réservé aux membres de la classe', 403); }
+        await DB.prepare('INSERT INTO votes VALUES(?,?,?) ON CONFLICT(poll_id,user) DO UPDATE SET v=excluded.v').bind(mt[1], who, body.v ? 1 : 0).run();
         return json({ ok: true });
       }
       // --- moyenne communautaire coiffeur ---
