@@ -58,6 +58,7 @@ jobs:
           sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$V\"/" src-tauri/tauri.conf.json
           sed -i "0,/^version = \"[^\"]*\"/s//version = \"$V\"/" src-tauri/Cargo.toml
       - run: npm install
+      - run: npm run vendor
       - run: npx tauri icon app-icon.png
       - run: npx tauri build
       - name: Nom propre pour le fichier
@@ -92,6 +93,7 @@ jobs:
           sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$V\"/" src-tauri/tauri.conf.json
           sed -i "0,/^version = \"[^\"]*\"/s//version = \"$V\"/" src-tauri/Cargo.toml
       - run: npm install
+      - run: npm run vendor
       - run: npx tauri android init --ci
       - run: npx tauri icon app-icon.png
       - run: npx tauri android build --apk --ci --target aarch64 --target armv7
