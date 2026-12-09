@@ -1229,7 +1229,7 @@ const BG_PAT = { squares: ['Carrés arrondis', "<rect x='3' y='3' width='40' hei
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
 function applyBg() {
   document.body.dataset.ui = isDS() ? 'ds' : 'classic';
-  { const m = get().settings.mode || 'auto'; document.body.dataset.mode = m === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m; try { Perf.stages.forEach(x => x.noBack = isDS() && document.body.dataset.mode === 'light'); } catch { /* */ } }
+  { const m = get().settings.mode || 'auto'; document.body.dataset.mode = m === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : m; try { Perf.stages.forEach(x => x.noBack = isDS()); } catch { /* */ } }
   const b = get().settings.bg || {}, col = b.colors || {}, pat = BG_PAT[b.pattern] ? b.pattern : 'squares', sty = b.style || 'glow';
   let css = BG_APPS.map(([k, , d]) => `body[data-tab=${k}]{--hue:${hex2rgb(col[k] || d)}}`).join('');
   const bgs = { glow: 'radial-gradient(120% 90% at 50% 0%,rgba(var(--hue),.55),transparent 70%),linear-gradient(180deg,#171a2b,#0d0f1b)', gradient: 'linear-gradient(160deg,rgba(var(--hue),.6),#0d0f1b 75%)', aurora: 'radial-gradient(70% 50% at 15% 10%,rgba(var(--hue),.5),transparent 70%),radial-gradient(60% 50% at 90% 80%,rgba(var(--hue),.3),transparent 70%),#0d0f1b', flat: 'linear-gradient(rgba(var(--hue),.16),rgba(var(--hue),.16)),#0d0f1b' };

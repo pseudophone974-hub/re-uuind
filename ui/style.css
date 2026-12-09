@@ -511,3 +511,12 @@ body[data-ui=ds] .info{border-radius:0;border:0;border-top:2px solid var(--bezel
 body[data-ui=ds] .editor{background:var(--panel)!important;border-radius:0}
 body[data-ui=ds] ::placeholder{color:var(--ink2);opacity:1}
 body[data-ui=ds] .editor .chip,body[data-ui=ds] .editor label{color:var(--ink)}
+/* v17 tablette : texte des cartes jamais coupé */
+.week{grid-template-columns:repeat(7,minmax(0,1fr))}
+.daycol,.daycol .list{min-width:0}
+body[data-ui=ds] .ev,body[data-ui=ds] .card{grid-template-columns:40px minmax(0,1fr);column-gap:9px;min-width:0;overflow:hidden}
+body[data-ui=ds] .ev>*,body[data-ui=ds] .card>*{min-width:0;max-width:100%}
+body[data-ui=ds] .ev b,body[data-ui=ds] .card b{font-size:13px;line-height:1.25;overflow-wrap:anywhere;word-break:normal;hyphens:auto}
+body[data-ui=ds] .ev small{white-space:normal;overflow-wrap:anywhere}
+body[data-ui=ds] .ev .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere;display:inline-block}
+body[data-ui=ds] .ev>.bdg,body[data-ui=ds] .card>.bdg{width:36px;height:36px;font-size:18px}
