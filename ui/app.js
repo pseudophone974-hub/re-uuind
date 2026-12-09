@@ -22,7 +22,7 @@ const I = {
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
 };
 const TABS = [['sched', 'Emploi du temps'], ['notes', 'Notes'], ['social', 'Social'], ['sport', 'Sport'], ['settings', 'Réglages']];
-const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], tab: 'sched', cat: 'pro', weekOff: 0, selDay: (new Date().getDay() + 6) % 7, nMode: 'note', sTab: 'feed', polls: [], quickDate: null, cutAvg: null };
+const ui = { selMode: false, sel: new Set(), homeFocus: 'sched', postImgs: [], tab: 'sched', cat: 'pro', weekOff: 0, selDay: (new Date().getDay() + 6) % 7, nMode: 'note', sTab: 'feed', polls: [], quickDate: null, cutAvg: null, classUps: [], cfeed: null, fCat: 'all' };
 
 // ---------- utilitaires UI ----------
 let toastT;
@@ -30,7 +30,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('android');
 const modalEl = $('#modal'), sheet = $('#sheet');
 function openModal(html, mount, { dismiss = true } = {}) {
-  sheet.innerHTML = html; modalEl.classList.add('on'); modalEl.dataset.dismiss = dismiss ? '1' : '';
+  sheet.onchange = sheet.oninput = sheet.onclick = null; sheet.innerHTML = html; modalEl.classList.add('on'); modalEl.dataset.dismiss = dismiss ? '1' : '';
   Sound.play('open'); if (mount) mount(sheet);
 }
 function closeModal() { if (modalEl.classList.contains('on')) { modalEl.classList.remove('on'); Sound.play('back'); } }
@@ -291,7 +291,7 @@ function virtualEvents() {
   }
   return out;
 }
-function pollFor(ev) { const g = ev.source || get().profile.handle; return ui.polls.find(p => p.group === g && p.eventKey === ev.title); }
+function pollFor(ev) { if (!ev.source?.startsWith('class:')) return null; const cid = ev.source.slice(6); return ui.polls.find(p => p.classId === cid && p.eventKey === ev.title); }
 const kindCls = ev => ev.virtual ? '' : ev.kind === 'eval' ? 'k-eval' : ev.kind === 'event' ? 'k-event' : ev.links?.length ? 'k-linked' : '';
 function evHTML(ev, date) {
   const p = pollFor(ev), tot = p ? p.yes.length + p.no.length : 0;
@@ -315,9 +315,10 @@ async function renderSched() {
     }).join('')}</div>`;
   }
   const label = ui.weekOff === 0 ? 'Cette semaine' : `${mon.getDate()} ${MONTHS[mon.getMonth()]}`;
-  P.innerHTML = topbar('Emploi du temps', pills(cats, ui.cat, 'cat')) + `<div class="row"><button class="btn ghost sm" data-wk="-1">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}${ui.cat !== 'quick' ? `<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} sélectionné${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : `<button class="btn ghost sm" data-import title="Importer un calendrier (.ics)">📥<span class="hs"> Importer</span></button><button class="btn ghost sm trash" data-trash title="1 clic : choisir · 2 clics : tout supprimer">🗑</button>`}` : ''}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}${ui.cat !== 'quick' ? '<button class="fab" data-add aria-label="Ajouter">+</button>' : ''}</div>`;
+  P.innerHTML = topbar('Emploi du temps', pills(cats, ui.cat, 'cat')) + updBanner() + `<div class="row"><button class="btn ghost sm" data-wk="-1">‹</button><b>${label}</b><button class="btn ghost sm" data-wk="1">›</button>${ui.weekOff ? '<button class="btn ghost sm" data-wk="0">Aujourd\'hui</button>' : ''}${ui.cat !== 'quick' ? `<span class="grow"></span>${ui.selMode ? `<span class="chip">${ui.sel.size} sélectionné${ui.sel.size > 1 ? 's' : ''}</span><button class="btn sm danger" data-delsel ${ui.sel.size ? '' : 'disabled'}>Supprimer</button><button class="btn ghost sm" data-selcancel>Annuler</button>` : `<button class="btn ghost sm" data-import title="Importer un calendrier (.ics)">📥<span class="hs"> Importer</span></button><button class="btn ghost sm trash" data-trash title="1 clic : choisir · 2 clics : tout supprimer">🗑</button>`}` : ''}</div>${ui.cat !== 'quick' && !ui.selMode ? widgetsHTML() : ''}<div class="glass panel" style="position:relative;overflow:hidden">${body}${ui.cat !== 'quick' ? '<button class="fab" data-add aria-label="Ajouter">+</button>' : ''}</div>`;
 }
 $('#p-sched').addEventListener('click', e => {
+  if (e.target.closest('[data-ups]')) return updatesSheet();
   const t = e.target;
   const cat = t.closest('[data-cat]'); if (cat) { ui.cat = cat.dataset.cat; ui.selMode = false; ui.sel.clear(); return renderSched(); }
   const d = t.closest('[data-day]'); if (d) { ui.selDay = +d.dataset.day; return renderSched(); }
@@ -394,21 +395,24 @@ function eventSheet(id, dateStr) {
   const s = get(); let ev = s.events.find(x => x.id === id) || virtualEvents().find(x => x.id === id); if (!ev) return;
   if (ev.cat === 'sport') return sportEventSheet(ev, dateStr);
   if (ev.virtual) return openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(ev.date)}<br>${esc(ev.note || '')}</p><br><div class="row"><button class="btn" id="c-done">✂️ J'y suis allé</button><button class="btn ghost" id="c-x">Fermer</button></div>`, sh => { $('#c-done', sh).onclick = cutDone; $('#c-x', sh).onclick = closeModal; });
-  const p = pollFor(ev), me = s.profile.handle, group = ev.source || me;
-  openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${ev.source ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
+  const p = pollFor(ev), cls = ev.source?.startsWith('class:') ? s.classes[ev.source.slice(6)] : null;
+  openModal(`<h2>${esc(ev.title)}</h2><p class="sub">${fmtDate(dateStr)} ${ev.start ? '· ' + ev.start + (ev.end ? ' – ' + ev.end : '') : ''}${cls ? ` · 🏫 ${esc(cls.code)} (${esc(scopeLabel(ev.cgrp))})` : ev.source && !ev.source.startsWith('class:') ? ` · copié de @${esc(ev.source)}` : ''}</p>${ev.need ? `<p>🎒 ${esc(ev.need)}</p>` : ''}
   <div class="lnks">${(ev.links || []).map(l => linkables().find(x => x.id === l.id)).filter(Boolean).map(x => `<button class="lnk" data-open="${x.k}:${x.id}">${x.icon} ${esc(x.title)} <span>›</span></button>`).join('')}<button class="lnk add" id="e-newnote">＋ Nouvelle note pour ce cours</button></div><br>
-  ${p ? pollHTML(p) : `<div class="field"><label>Poser une question à ceux qui ont ce cours</label><input id="q-t" placeholder="On a besoin des EPI ?"><button class="btn sm" id="q-go" style="margin-top:8px;align-self:flex-start">🗳 Lancer le vote</button></div>`}
-  <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-copy">📋 Copier</button><button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button><button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
+  ${p ? pollHTML(p) : cls ? `<div class="field"><label>Question ou note pour ceux qui ont ce cours (${esc(scopeLabel(ev.cgrp))})</label><input id="q-t" placeholder="On a besoin des EPI ?"><div class="row" style="margin-top:8px"><button class="btn sm" id="q-go">🗳 Lancer un vote</button><button class="btn ghost sm" id="q-note">📝 Publier comme note</button></div></div>` : '<p class="sub">💡 Pour poser une question à ta classe sur ce cours, mets-le dans une classe (Social → 📅 Classes).</p>'}
+  <div class="row" style="margin-top:12px"><button class="btn ghost sm" id="e-copy">📋 Copier</button>${cls ? '<button class="btn ghost sm" id="e-cls">✏️ Modifier dans la classe</button>' : '<button class="btn ghost sm" id="e-edit">Modifier</button><button class="btn ghost sm" id="e-del">Supprimer</button>'}<button class="btn ghost sm" id="e-x">Fermer</button></div>`, sh => {
     $('#e-x', sh).onclick = closeModal;
     $$('[data-open]', sh).forEach(b => b.onclick = () => { const [k, i] = b.dataset.open.split(':'); closeModal(); if (k === 'note') { go('notes'); openNote(i); } else openBlob(i, s.docs.find(d => d.id === i)?.name); });
     $('#e-newnote', sh).onclick = () => { const n = { id: uid(), mode: 'text', title: `${ev.title} — ${fmtDate(dateStr)}`, body: '', date: dateStr, quick: false, created: Date.now() }; s.notes.push(n); (ev.links ||= []).push({ k: 'note', id: n.id }); save(); closeModal(); go('notes'); openNote(n.id); };
-    $('#e-edit', sh).onclick = () => eventForm(ev);
+    const ed = $('#e-edit', sh); if (ed) ed.onclick = () => eventForm(ev);
+    const ec = $('#e-cls', sh); if (ec) ec.onclick = () => { closeModal(); classEditor(cls.id); };
     $('#e-copy', sh).onclick = () => copySheet(ev, dateStr);
-    $('#e-del', sh).onclick = () => { s.events = s.events.filter(x => x.id !== id); save(); closeModal(); renderSched(); syncShare(); };
-    const go = $('#q-go', sh); if (go) go.onclick = async () => {
-      const q = $('#q-t', sh).value.trim(); if (!q) return toast('Écris ta question');
-      try { await api.createPoll(group, ev.title, q); await loadPolls(); Sound.play('success'); closeModal(); renderSched(); } catch (er) { toast('Impossible : ' + er.message); }
+    const edl = $('#e-del', sh); if (edl) edl.onclick = () => { s.events = s.events.filter(x => x.id !== id); save(); closeModal(); renderSched(); syncShare(); };
+    const ask = async isNote => {
+      const q = $('#q-t', sh).value.trim(); if (!q) return toast(isNote ? 'Écris ta note' : 'Écris ta question');
+      try { isNote ? await api.classNote(cls.id, ev.cgrp || ['*'], ev.title, q) : await api.classPoll(cls.id, ev.cgrp || ['*'], ev.title, q); await loadPolls(); Sound.play('success'); toast(isNote ? '📝 Note publiée pour ' + scopeLabel(ev.cgrp) : '🗳 Vote lancé'); closeModal(); renderSched(); } catch (er) { toast('Impossible : ' + er.message); }
     };
+    const qg = $('#q-go', sh); if (qg) qg.onclick = () => ask(false);
+    const qn = $('#q-note', sh); if (qn) qn.onclick = () => ask(true);
     bindVotes(sh);
   });
 }
@@ -437,18 +441,14 @@ function copySheet(ev, dateStr) {
     draw();
   });
 }
-async function syncShare() { if (!get().profile.handle) return; try { await api.setShare(get().settings.shareProf, get().events.filter(e => e.cat === 'pro' && !e.source)); } catch { /* hors-ligne */ } }
+async function syncShare() { /* la copie depuis le profil n'existe plus : tout passe par les classes */ }
 
 // ---------- votes ----------
 function pendingVotes() { return ui.polls.some(p => !p.yes.includes(get().profile.handle) && !p.no.includes(get().profile.handle)); }
-async function loadPolls() {
-  const s = get(); const groups = [...new Set([s.profile.handle, ...s.events.map(e => e.source).filter(Boolean)])].filter(Boolean);
-  try { ui.polls = groups.length ? await api.polls(groups) : []; } catch { ui.polls = []; }
-  renderRail();
-}
+async function loadPolls() { await loadClassFeed(); }
 function pollHTML(p) {
   const me = get().profile.handle, t = p.yes.length + p.no.length || 1, mine = p.yes.includes(me) ? 'y' : p.no.includes(me) ? 'n' : '';
-  return `<div class="glass" style="padding:14px;border-radius:22px;margin-bottom:10px" data-poll="${p.id}"><b>🗳 ${esc(p.question)}</b><div class="sub">Cours : ${esc(p.eventKey)} · groupe @${esc(p.group)}</div>
+  return `<div class="glass" style="padding:14px;border-radius:22px;margin-bottom:10px" data-poll="${p.id}"><b>🗳 ${esc(p.question)}</b><div class="sub">${p.code ? '🏫 ' + esc(p.code) + ' · pour ' + esc(scopeOf(p.scope)) : ''}${p.eventKey ? ' · cours : ' + esc(p.eventKey) : ''}${p.author ? ' · par @' + esc(p.author) : ''}</div>
   <div class="bar"><i class="y" style="width:${p.yes.length / t * 100}%"></i><i class="n" style="width:${p.no.length / t * 100}%"></i></div>
   <div class="row"><button class="btn sm ${mine === 'y' ? '' : 'ghost'}" data-vote="1">👍 Oui (${p.yes.length})</button><button class="btn sm ${mine === 'n' ? '' : 'ghost'}" data-vote="0">👎 Non (${p.no.length})</button></div></div>`;
 }
@@ -542,7 +542,8 @@ function openOriginal(n) {
   if (!n || !n.origin) return toast('Cette note a été créée ici.');
   const T = window.__TAURI__, uri = n.origin.uri;
   if (uri && T?.core) { T.core.invoke('open_original', { uri, app: n.origin.app }).catch(() => toast(`Ouvre ${n.origin.app} pour modifier cette note.`)); }
-  else toast(`↗ ${n.origin.app} s'ouvrira ici dans l'app Android (voir README).`);
+  else if (n.blob) openBlob(n.id, n.blobName);
+  else toast(`Cette note a été importée depuis ${n.origin.app} : modifie-la directement ici.`);
 }
 // import
 const APPS = { sdocx: 'Samsung Notes', sdoc: 'Samsung Notes', snb: 'Samsung Notes', spd: 'Samsung Notes', html: 'Google Keep / Notes', json: 'Google Keep', md: 'Markdown', txt: 'Bloc-notes', pdf: 'PDF', png: 'Dessin', jpg: 'Dessin', jpeg: 'Dessin', webp: 'Dessin', note: 'Notes (Xiaomi/Oppo)', docx: 'Word' };
@@ -574,7 +575,65 @@ async function doImport(files) {
   }
   save(); Sound.play('success'); toast(`${k} note${k > 1 ? 's' : ''} importée${k > 1 ? 's' : ''} ✓`); renderNotes();
 }
-async function openBlob(id, name) { let b; try { b = await ensureBlob(get().docs.find(x => x.id === id) || get().notes.find(x => x.id === id) || { id }); } catch (er) { return toast('Téléchargement impossible : ' + er.message); } if (!b) return toast('Fichier introuvable'); const u = URL.createObjectURL(b); const a = Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }); if (!/pdf|image/.test(b.type)) a.download = name || 'fichier'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+async function openBlob(id, name) { let b; try { b = await ensureBlob(get().docs.find(x => x.id === id) || get().notes.find(x => x.id === id) || { id }); } catch (er) { return toast('Téléchargement impossible : ' + er.message); } if (!b) return toast('Fichier introuvable'); openViewer(b, name); }
+// ---------- lecteur de fichiers intégré (PDF, images, texte, Word) : marche aussi sur Android ----------
+const isTauri = () => !!window.__TAURI__?.core;
+const extOf = n => ((n || '').split('.').pop() || '').toLowerCase();
+async function saveToDevice(b, name) {
+  const T = window.__TAURI__;
+  if (T?.core) {
+    const path = await T.core.invoke('save_file', new Uint8Array(await b.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name || 'fichier') } });
+    return path;
+  }
+  const u = URL.createObjectURL(b); Object.assign(document.createElement('a'), { href: u, download: name || 'fichier' }).click(); setTimeout(() => URL.revokeObjectURL(u), 60000); return null;
+}
+async function openWithOtherApp(b, name) {
+  try { const p = await saveToDevice(b, name); if (p) { try { await window.__TAURI__.core.invoke('open_path', { path: p }); } catch { toast('Enregistré dans ' + p); } } }
+  catch (er) { toast('Impossible : ' + (er.message || er)); }
+}
+let pdfjsP = null;
+const loadPdfjs = () => pdfjsP ||= import('./vendor/pdf.min.js').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.js', location.href).href; return m; });
+let jszipP = null;
+const loadZip = () => jszipP ||= new Promise((ok, ko) => { if (window.JSZip) return ok(window.JSZip); const sc = Object.assign(document.createElement('script'), { src: './vendor/jszip.min.js' }); sc.onload = () => ok(window.JSZip); sc.onerror = () => ko(new Error('lecteur Word absent')); document.head.appendChild(sc); });
+function openViewer(b, name) {
+  name = name || 'fichier'; const ext = extOf(name), type = b.type || '';
+  const kind = /pdf/.test(type) || ext === 'pdf' ? 'pdf' : /^image\//.test(type) || /^(png|jpe?g|gif|webp|bmp|svg)$/.test(ext) ? 'img' : /^text\//.test(type) || /^(txt|md|csv|json|html?|xml|log)$/.test(ext) ? 'txt' : ext === 'docx' ? 'docx' : 'other';
+  let v = $('#viewer'); if (v) v.remove();
+  v = document.createElement('div'); v.id = 'viewer';
+  v.innerHTML = `<div class="vbar"><button class="btn ghost sm" data-vx>✕</button><b class="vname">${esc(name)}</b><div class="grow"></div>${kind === 'pdf' || kind === 'img' ? '<button class="btn ghost sm" data-vz="-1">−</button><button class="btn ghost sm" data-vz="1">＋</button>' : ''}<button class="btn ghost sm" data-vsave title="Enregistrer sur l'appareil">⬇</button>${isTauri() ? '<button class="btn ghost sm" data-vopen title="Ouvrir avec une autre app">↗</button>' : ''}</div><div class="vbody"><div class="vpages"><div class="sub" style="text-align:center;padding:30px">Chargement…</div></div></div>`;
+  document.body.appendChild(v); Sound.play('open');
+  const pages = $('.vpages', v); let zoom = 1;
+  const applyZoom = () => { pages.style.width = (zoom * 100) + '%'; };
+  v.addEventListener('click', async e => {
+    if (e.target.closest('[data-vx]')) { v.remove(); Sound.play('back'); }
+    const z = e.target.closest('[data-vz]'); if (z) { zoom = Math.max(1, Math.min(4, zoom * (z.dataset.vz === '1' ? 1.35 : 1 / 1.35))); applyZoom(); }
+    if (e.target.closest('[data-vsave]')) { try { const p = await saveToDevice(b, name); toast(p ? '✓ Enregistré : ' + p : '✓ Téléchargé'); } catch (er) { toast('Impossible : ' + (er.message || er)); } }
+    if (e.target.closest('[data-vopen]')) openWithOtherApp(b, name);
+  });
+  const fail = msg => { pages.innerHTML = `<div class="vmsg"><big>📄</big><p>${esc(msg)}</p><button class="btn" data-vsave>⬇ Enregistrer sur l'appareil</button>${isTauri() ? '<br><br><button class="btn ghost" data-vopen>↗ Ouvrir avec une autre app</button>' : ''}</div>`; };
+  (async () => {
+    try {
+      if (kind === 'img') { const u = URL.createObjectURL(b); pages.innerHTML = `<img class="vimg" src="${u}" alt="">`; return; }
+      if (kind === 'txt') { pages.innerHTML = `<pre class="vtxt">${esc(await b.text())}</pre>`; return; }
+      if (kind === 'docx') {
+        const Z = await loadZip(), zip = await Z.loadAsync(await b.arrayBuffer()), xml = await zip.file('word/document.xml')?.async('string'); if (!xml) throw new Error('Document Word illisible');
+        const doc = new DOMParser().parseFromString(xml, 'application/xml'), W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        const paras = [...doc.getElementsByTagNameNS(W, 'p')].map(p => { const st = p.getElementsByTagNameNS(W, 'pStyle')[0]?.getAttributeNS(W, 'val') || '', t = [...p.getElementsByTagNameNS(W, 't')].map(x => x.textContent).join(''); return /^(Heading|Titre|Title)/i.test(st) ? `<h3>${esc(t)}</h3>` : t ? `<p>${esc(t)}</p>` : '<br>'; });
+        pages.innerHTML = `<div class="vdoc">${paras.join('')}</div>`; return;
+      }
+      if (kind === 'pdf') {
+        const pdfjs = await loadPdfjs(), base = new URL('./vendor/', location.href).href;
+        const pdf = await pdfjs.getDocument({ data: new Uint8Array(await b.arrayBuffer()), standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/', isEvalSupported: false }).promise;
+        pages.innerHTML = ''; const W0 = Math.min(1400, $('.vbody', v).clientWidth - 16) * (window.devicePixelRatio || 1) * 1.5;
+        const io = new IntersectionObserver(es => es.forEach(async en => { if (!en.isIntersecting || en.target.dataset.done) return; en.target.dataset.done = 1; const pg = await pdf.getPage(+en.target.dataset.p), vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: W0 / vp0.width }), c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; en.target.appendChild(c); await pg.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp }).promise; }), { root: $('.vbody', v), rootMargin: '600px' });
+        for (let i = 1; i <= pdf.numPages; i++) { const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: 1 }), d = document.createElement('div'); d.className = 'vpage'; d.dataset.p = i; d.style.aspectRatio = vp.width + ' / ' + vp.height; pages.appendChild(d); io.observe(d); }
+        return;
+      }
+      fail("Ce type de fichier ne peut pas s'afficher dans l'app.");
+    } catch (er) { console.warn(er); fail('Aperçu impossible (' + (er.message || er) + ').'); }
+  })();
+}
+window.__openViewer = openViewer; window.__go = (t, st) => { if (st) ui.sTab = st; go(t); };
 // long terme
 function addDocs() {
   const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true });
@@ -595,73 +654,284 @@ const isOn = u => u && (u.me || (u.seen && Date.now() - u.seen < 150000));
 const lastSeen = u => isOn(u) ? 'en ligne' : u.seen ? 'vu ' + timeAgo(u.seen) : 'hors ligne';
 const dot = u => `<i class="onl ${isOn(u) ? 'on' : ''}"></i>`;
 const avatar = (u, cls = '') => u.avatar ? `<div class="av photo ${cls}"><img src="${u.avatar}" alt="">${dot(u)}</div>` : `<div class="av ${cls}" style="background:${u.color && u.color !== '#fff' ? u.color : 'rgba(255,255,255,.45)'}">${u.emoji || '🙂'}${dot(u)}</div>`;
-async function changeAvatar() {
-  const [f] = await pickImages(false); if (!f) return;
-  try { const p = get().profile; p.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); p.avatarSynced = false; saveNow(); Sound.play('success'); await ensureAccount(); render(); } catch (er) { toast(er.message); }
+const tipHTML = (k, html) => (get().settings.tipsOff || []).includes(k) ? '' : `<div class="tip"><button class="tipx" data-tipx="${k}" aria-label="Masquer">✕</button>${html}</div>`;
+// ========== CLASSES : emplois du temps partagés par groupe (ex. GCCB1 → A1 A2 B1 B2) ==========
+const KINDS = [['cours', '📘 Cours'], ['eval', '🔴 Évaluation'], ['event', '⭐ Évènement']];
+const scopeLabel = g => !g || g.includes('*') ? 'toute la classe' : g.join(' + ');
+const scopeOf = sc => !sc || sc === '*' ? 'toute la classe' : sc.split(',').filter(Boolean).join(' + ');
+const myClasses = () => Object.values(get().classes || {});
+const evOfGroup = (c, g = c.grp) => (c.events || []).filter(e => !g || e.grp.includes('*') || e.grp.includes(g));
+// met (ou retire) les cours d'une classe dans « mon emploi du temps pro »
+function syncClassToSched(c) {
+  const s = get(), src = 'class:' + c.id, old = new Map(s.events.filter(e => e.source === src).map(e => [e.id, e]));
+  s.events = s.events.filter(e => e.source !== src);
+  if (c.use && c.id) evOfGroup(c).forEach(e => { const id = 'c' + c.id.slice(0, 6) + e.id; s.events.push({ id, cat: 'pro', title: e.title, date: e.date, start: e.start, end: e.end, repeat: e.repeat, kind: e.kind === 'cours' ? '' : e.kind, need: e.room ? '📍 ' + e.room : '', source: src, cgrp: e.grp, links: old.get(id)?.links || [] }); });
 }
-const SOC_TABS = [['feed', 'Fil'], ['msg', '💬 Messages'], ['votes', 'Votes'], ['post', 'Publier'], ['me', 'Profil']];
+function evSummary(e) { const d = parse(e.date); return `${DAYS[(d.getDay() + 6) % 7]} ${d.getDate()}/${d.getMonth() + 1}${e.start ? ' · ' + e.start + (e.end ? '–' + e.end : '') : ''}${e.repeat === 'weekly' ? ' · chaque semaine' : ''}`; }
+function diffSummary(a, b) {
+  const k = e => e.title + '|' + e.date + '|' + e.start, A = new Map(a.map(e => [e.id, e])), B = new Map(b.map(e => [e.id, e])), out = [];
+  b.forEach(e => { const o = A.get(e.id); if (!o) out.push(`＋ ${e.title} (${evSummary(e)}, ${scopeLabel(e.grp)})`); else if (k(o) !== k(e) || o.end !== e.end || o.kind !== e.kind || o.room !== e.room || o.grp.join() !== e.grp.join()) out.push(`✎ ${e.title} → ${evSummary(e)}${e.kind === 'eval' ? ' · évaluation' : ''}`); });
+  a.forEach(e => { if (!B.has(e.id)) out.push(`－ ${e.title} (${evSummary(e)})`); });
+  return out;
+}
+// --- mises à jour : versions officielles + propositions d'amis ---
+async function loadClassUpdates() {
+  if (!online() || !get().profile.token) return;
+  const s = get(); let srv = [], props = [];
+  try { [srv, props] = await Promise.all([api.myClasses(), api.proposals(0)]); } catch { return; }
+  const ups = [];
+  for (const c of srv) {
+    const loc = s.classes[c.id];
+    if (loc && c.owner !== s.profile.handle && c.ver > (loc.ver || 0)) { const off = props.find(p => p.classId === c.id && p.official); ups.push({ key: 'v' + c.id + ':' + c.ver, type: 'official', classId: c.id, code: c.code, author: c.owner, msg: off?.msg || '', ver: c.ver }); }
+  }
+  props.filter(p => !p.official && s.classes[p.classId]).forEach(p => ups.push({ key: 'p' + p.id, type: 'prop', classId: p.classId, code: p.code, author: p.author, msg: p.msg, events: p.events, t: p.t }));
+  ui.classUps = ups.filter(u => !s.dismissed.includes(u.key));
+  renderRail();
+}
+const updBanner = () => (ui.classUps || []).length ? `<button class="updbar" data-ups>🔔 ${ui.classUps.length} mise${ui.classUps.length > 1 ? 's' : ''} à jour d'emploi du temps de classe — <u>voir</u></button>` : '';
+function dismissUp(u) { const s = get(); s.dismissed = [...s.dismissed.slice(-150), u.key]; ui.classUps = ui.classUps.filter(x => x.key !== u.key); save(); }
+function updatesSheet() {
+  const draw = sh => {
+    const list = ui.classUps || [];
+    sh.innerHTML = `<h2>🔔 Mises à jour de classe</h2><p class="sub">Tu choisis : appliquer la mise à jour à ton emploi du temps, ou l'ignorer.</p><br>${list.map((u, i) => {
+      const c = get().classes[u.classId], lines = u.type === 'prop' ? diffSummary(c?.events || [], u.events) : [];
+      return `<div class="glass upcard"><b>${u.type === 'official' ? '📢 Version officielle' : '📨 Proposition'} · ${esc(u.code)}</b><div class="sub">par @${esc(u.author)}${u.msg ? ' — « ' + esc(u.msg) + ' »' : ''}</div>${lines.length ? `<ul class="dif">${lines.slice(0, 8).map(l => `<li>${esc(l)}</li>`).join('')}${lines.length > 8 ? `<li>… et ${lines.length - 8} autres</li>` : ''}</ul>` : u.type === 'prop' ? '<div class="sub">Aucun changement par rapport à ta version.</div>' : ''}
+      <div class="row"><button class="btn sm" data-uok="${i}">✓ Appliquer</button><button class="btn ghost sm" data-uno="${i}">Ignorer</button></div></div>`;
+    }).join('') || '<div class="empty"><big>✅</big>Tout est à jour.</div>'}<br><button class="btn ghost" id="u-x">Fermer</button>`;
+    $('#u-x', sh).onclick = closeModal;
+    $$('[data-uno]', sh).forEach(b => b.onclick = () => { dismissUp(list[+b.dataset.uno]); draw(sh); renderSched(); });
+    $$('[data-uok]', sh).forEach(b => b.onclick = async () => {
+      const u = list[+b.dataset.uok], c = get().classes[u.classId]; if (!c) return;
+      try {
+        if (u.type === 'official') { const f = await api.classGet(u.classId); Object.assign(c, { code: f.code, name: f.name, groups: f.groups, events: f.events, ver: f.ver }); }
+        else { c.events = u.events; if (c.owner === get().profile.handle) { const r = await api.classUpdate(c.id, { code: c.code, name: c.name, groups: c.groups, events: c.events, notify: true, msg: `Proposition de @${u.author} acceptée` + (u.msg ? ' : ' + u.msg : '') }); c.ver = r.ver; } }
+        syncClassToSched(c); dismissUp(u); Sound.play('success'); toast('✓ ' + c.code + ' mis à jour'); draw(sh); renderSched();
+      } catch (er) { toast('Impossible : ' + er.message); }
+    });
+  };
+  openModal('', draw);
+}
+// --- rejoindre une classe (depuis un post ou un code) ---
+async function joinClassFlow(id) {
+  let c; try { c = await api.classGet(id); } catch (er) { return toast(er.message); }
+  const s = get(); let grp = c.myGrp || s.classes[id]?.grp || null;
+  openModal(`<h2>📅 ${esc(c.code)}</h2><p class="sub">${esc(c.name || '')}${c.name ? ' · ' : ''}créée par @${esc(c.owner)} · ${c.events.length} cours · ${c.members} membre${c.members > 1 ? 's' : ''}</p><br>
+  <div class="field"><label>Tu es dans quel groupe ?</label><div class="gchips" id="j-g">${c.groups.map(g => `<button class="gchip ${grp === g ? 'on' : ''}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div><small class="sub">Tu recevras les cours de ton groupe, ceux partagés avec ton groupe et ceux de toute la classe. Les notes et votes d'un cours ne sont vus que par ceux qui l'ont.</small></div>
+  <label class="opt"><input type="checkbox" id="j-use" checked style="width:auto"><span><b>Ajouter ces cours à mon emploi du temps pro</b><br><small>Sinon, la classe est juste gardée dans Social → Classes.</small></span></label>
+  <div id="j-prev" class="sub" style="margin:8px 0"></div><div class="row"><button class="btn" id="j-ok">Rejoindre</button><button class="btn ghost" id="j-x">Annuler</button></div>`, sh => {
+    const prev = () => { $('#j-prev', sh).textContent = grp ? `${evOfGroup({ events: c.events, grp }).length} cours pour le groupe ${grp}` : 'Choisis ton groupe'; };
+    $('#j-g', sh).onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; grp = b.dataset.g; $$('.gchip', sh).forEach(x => x.classList.toggle('on', x === b)); Sound.play('tap'); prev(); };
+    prev(); $('#j-x', sh).onclick = closeModal;
+    $('#j-ok', sh).onclick = async () => {
+      if (!grp) return toast('Choisis ton groupe');
+      try { await api.classJoin(id, grp); } catch (er) { return toast('Impossible : ' + er.message); }
+      s.classes[id] = { id, code: c.code, name: c.name, groups: c.groups, owner: c.owner, ver: c.ver, events: c.events, grp, use: $('#j-use', sh).checked };
+      syncClassToSched(s.classes[id]); save(); Sound.play('success'); toast(`✓ Tu as rejoint ${c.code} (${grp})`); closeModal(); render(); loadClassFeed();
+    };
+  });
+}
+// --- éditeur d'emploi du temps de classe ---
+function classEditor(id) {
+  const s = get(), me = s.profile.handle, src = id ? s.classes[id] : null;
+  const c = src ? structuredClone(src) : { id: null, code: '', name: '', groups: ['A1', 'A2', 'B1', 'B2'], owner: me, ver: 0, events: [], grp: null, use: true };
+  const owner = c.owner === me; let view = 'list', filt = '', cur = null, dirty = false;
+  const draw = sh => {
+    if (view === 'form') return drawForm(sh);
+    const list = c.events.filter(e => !filt || e.grp.includes('*') || e.grp.includes(filt)).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+    sh.innerHTML = `<h2>📅 ${c.id ? 'Éditeur · ' + esc(c.code) : 'Nouvelle classe'}</h2><p class="sub">${owner ? 'Fais l\'emploi du temps une seule fois pour toute la classe. Pour chaque cours, choisis quels groupes l\'ont.' : `Classe de @${esc(c.owner)}. Tes modifications restent chez toi, et tu peux les proposer à tes amis de la classe.`}</p><br>
+    <div class="grid2"><div class="field"><label>Nom court (repère pour les autres)</label><input id="c-code" value="${esc(c.code)}" placeholder="GCCB1" ${owner ? '' : 'disabled'}></div><div class="field"><label>Description</label><input id="c-name" value="${esc(c.name || '')}" placeholder="Génie civil 1re année" ${owner ? '' : 'disabled'}></div></div>
+    <div class="field"><label>Groupes de la classe</label><div class="gchips">${c.groups.map((g, i) => `<span class="gchip on">${esc(g)}${owner ? `<button data-gdel="${i}" aria-label="Retirer">✕</button>` : ''}</span>`).join('')}${owner ? '<input id="c-gadd" class="gadd" placeholder="+ groupe" maxlength="12">' : ''}</div></div>
+    <div class="grid2"><div class="field"><label>Mon groupe</label><select id="c-me"><option value="">${owner ? 'Aucun (je vois tout)' : '—'}</option>${c.groups.map(g => `<option ${c.grp === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+    <label class="opt" style="align-self:end"><input type="checkbox" id="c-use" ${c.use ? 'checked' : ''} style="width:auto"><span><b>Dans mon emploi du temps</b><br><small>Décoche pour juste la créer / la partager.</small></span></label></div>
+    <div class="row" style="margin:6px 0 10px;flex-wrap:wrap"><span class="sub">Voir :</span><button class="pill sm ${filt ? '' : 'on'}" data-f="">Tous</button>${c.groups.map(g => `<button class="pill sm ${filt === g ? 'on' : ''}" data-f="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+    <div class="cedlist">${list.map(e => `<button class="cedrow k-${e.kind}" data-ce="${e.id}"><b>${esc(e.title)}</b><span>${evSummary(e)}${e.room ? ' · 📍' + esc(e.room) : ''}</span><i>${esc(scopeLabel(e.grp))}</i></button>`).join('') || `<div class="empty" style="padding:18px"><big>🗓</big>Aucun cours${filt ? ' pour ' + esc(filt) : ''}.<br>Ajoute le premier ou importe tes cours pro.</div>`}</div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="c-add">＋ Ajouter un cours</button><button class="btn ghost sm" id="c-imp">📥 Importer mes cours pro</button></div>
+    <hr class="sep">${owner ? `<label class="opt"><input type="checkbox" id="c-not" ${c.id ? 'checked' : ''} style="width:auto"><span><b>🔔 Prévenir les membres</b><br><small>Ils verront « mise à jour disponible » et choisiront de l'appliquer.</small></span></label>` : ''}
+    <div class="field"><label>Message (facultatif)</label><input id="c-msg" placeholder="${owner ? 'Ex : salle changée pour le TP' : 'Ex : éval de maths ajoutée pour B1'}"></div>
+    <div class="row" style="flex-wrap:wrap">${owner ? `<button class="btn" id="c-save">${c.id ? '💾 Enregistrer' : '✓ Créer la classe'}</button>` : '<button class="btn" id="c-prop">📨 Proposer aux autres</button><button class="btn ghost" id="c-keep">✓ Garder pour moi</button>'}${c.id ? '<button class="btn ghost" id="c-share">📤 Partager dans le fil</button>' : ''}<button class="btn ghost" id="c-x">Fermer</button></div>
+    ${c.id ? `<p class="sub" style="margin-top:10px">Code de la classe : <b class="sel">${c.id}</b> (pour la rejoindre sans passer par le fil)</p>` : ''}`;
+    const readHead = () => { if (owner) { c.code = $('#c-code', sh).value.trim().slice(0, 20); c.name = $('#c-name', sh).value.trim().slice(0, 80); } c.grp = $('#c-me', sh).value || null; c.use = $('#c-use', sh).checked; };
+    sh.oninput = () => { dirty = true; }; sh.onchange = () => { readHead(); dirty = true; };
+    $$('[data-gdel]', sh).forEach(b => b.onclick = () => { readHead(); const g = c.groups[+b.dataset.gdel]; c.groups.splice(+b.dataset.gdel, 1); c.events.forEach(e => { e.grp = e.grp.filter(x => x !== g); if (!e.grp.length) e.grp = ['*']; }); if (c.grp === g) c.grp = null; dirty = true; draw(sh); });
+    const ga = $('#c-gadd', sh); if (ga) ga.onkeydown = e => { if (e.key !== 'Enter') return; const g = ga.value.trim().replace(/[^A-Za-z0-9 _.-]/g, '').slice(0, 12); if (!g || c.groups.includes(g)) return; if (c.groups.length >= 16) return toast('16 groupes maximum'); readHead(); c.groups.push(g); dirty = true; draw(sh); setTimeout(() => $('#c-gadd', sh)?.focus(), 30); };
+    $$('[data-f]', sh).forEach(b => b.onclick = () => { readHead(); filt = b.dataset.f; draw(sh); });
+    $$('[data-ce]', sh).forEach(b => b.onclick = () => { readHead(); cur = c.events.find(e => e.id === b.dataset.ce); view = 'form'; draw(sh); });
+    $('#c-add', sh).onclick = () => { readHead(); const last = c.events[c.events.length - 1]; cur = null; view = 'form'; draw(sh); };
+    $('#c-imp', sh).onclick = () => { readHead(); const mine = s.events.filter(e => e.cat === 'pro' && !e.source); if (!mine.length) return toast('Aucun cours pro à importer'); mine.forEach(e => c.events.push({ id: uid(), title: e.title, date: e.date, start: e.start || '', end: e.end || '', repeat: e.repeat || 'none', kind: e.kind || 'cours', room: '', grp: filt ? [filt] : ['*'] })); dirty = true; toast(`${mine.length} cours importés${filt ? ' pour ' + filt : ' pour toute la classe'}`); draw(sh); };
+    $('#c-x', sh).onclick = () => { if (dirty && !confirm('Fermer sans enregistrer ?')) return; closeModal(); };
+    const finishLocal = () => { const k = s.classes[c.id] = { ...(s.classes[c.id] || {}), ...c }; syncClassToSched(k); save(); render(); };
+    const sv = $('#c-save', sh); if (sv) sv.onclick = async () => {
+      readHead(); if (!c.code) return toast('Donne un nom court à la classe (ex : GCCB1)'); if (!c.groups.length) return toast('Ajoute au moins un groupe');
+      try {
+        if (!c.id) { const r = await api.createClass({ code: c.code, name: c.name, groups: c.groups, events: c.events }); c.id = r.id; c.ver = r.ver; if (c.grp) await api.classJoin(c.id, c.grp).catch(() => {}); }
+        else { const r = await api.classUpdate(c.id, { code: c.code, name: c.name, groups: c.groups, events: c.events, notify: $('#c-not', sh)?.checked, msg: $('#c-msg', sh).value.trim() }); c.ver = r.ver; if (c.grp) await api.classJoin(c.id, c.grp).catch(() => {}); }
+      } catch (er) { return toast('Enregistrement impossible : ' + er.message); }
+      finishLocal(); dirty = false; Sound.play('success'); toast('✓ ' + c.code + ' enregistrée'); draw(sh);
+    };
+    const kp = $('#c-keep', sh); if (kp) kp.onclick = () => { readHead(); finishLocal(); dirty = false; Sound.play('success'); toast('✓ Gardé pour toi'); closeModal(); };
+    const pr = $('#c-prop', sh); if (pr) pr.onclick = async () => { readHead(); try { await api.classPropose(c.id, c.events, $('#c-msg', sh).value.trim()); } catch (er) { return toast('Impossible : ' + er.message); } finishLocal(); dirty = false; Sound.play('success'); toast('📨 Proposition envoyée à tes amis de la classe'); closeModal(); };
+    const shr = $('#c-share', sh); if (shr) shr.onclick = () => { readHead(); closeModal(); composer('class', c.id); };
+  };
+  const drawForm = sh => {
+    const e = cur || { id: uid(), title: '', date: iso(addDays(mondayOf(new Date()), 0)), start: '08:00', end: '10:00', repeat: 'weekly', kind: 'cours', room: '', grp: filt ? [filt] : ['*'] };
+    let g = [...e.grp];
+    sh.innerHTML = `<h2>${cur ? 'Modifier le cours' : 'Ajouter un cours'} · ${esc(c.code || 'classe')}</h2><br>
+    <div class="field"><label>Matière / titre</label><input id="e-t" value="${esc(e.title)}" placeholder="Maths, TP Topographie, Anglais…"></div>
+    <div class="field"><label>Type</label><div class="gchips">${KINDS.map(([k, l]) => `<button class="gchip ${e.kind === k ? 'on' : ''}" data-k="${k}">${l}</button>`).join('')}</div></div>
+    <div class="grid2"><div class="field"><label>Date (1re fois)</label><input id="e-d" type="date" value="${e.date}"></div><div class="field"><label>Répéter</label><select id="e-r"><option value="weekly" ${e.repeat === 'weekly' ? 'selected' : ''}>Chaque semaine</option><option value="none" ${e.repeat !== 'weekly' ? 'selected' : ''}>Une seule fois</option></select></div>
+    <div class="field"><label>Début</label><input id="e-s" type="time" value="${e.start}"></div><div class="field"><label>Fin</label><input id="e-e" type="time" value="${e.end}"></div></div>
+    <div class="field"><label>Salle (facultatif)</label><input id="e-room" value="${esc(e.room || '')}" placeholder="Amphi B, salle 204…"></div>
+    <div class="field"><label>Pour qui ?</label><div class="gchips" id="e-g"><button class="gchip all" data-gg="*">👥 Toute la classe</button>${c.groups.map(x => `<button class="gchip" data-gg="${esc(x)}">${esc(x)}</button>`).join('')}</div><small class="sub">Touche plusieurs groupes pour un cours en commun (ex : B1 + B2).</small></div>
+    <div class="row" style="flex-wrap:wrap"><button class="btn" id="e-ok">${cur ? '✓ Valider' : '＋ Ajouter'}</button>${cur ? '<button class="btn ghost" id="e-dup">📋 Dupliquer</button><button class="btn ghost" id="e-del">Supprimer</button>' : ''}<button class="btn ghost" id="e-back">‹ Retour</button></div>`;
+    sh.onchange = null; sh.oninput = () => { dirty = true; };
+    let kind = e.kind;
+    const paintG = () => $$('[data-gg]', sh).forEach(b => b.classList.toggle('on', g.includes(b.dataset.gg)));
+    paintG();
+    $('#e-g', sh).onclick = ev => { const b = ev.target.closest('[data-gg]'); if (!b) return; const x = b.dataset.gg; if (x === '*') g = ['*']; else { g = g.filter(y => y !== '*'); g = g.includes(x) ? g.filter(y => y !== x) : [...g, x]; if (!g.length) g = ['*']; } Sound.play('tap'); paintG(); };
+    $$('[data-k]', sh).forEach(b => b.onclick = () => { kind = b.dataset.k; if (kind !== 'cours') $('#e-r', sh).value = 'none'; $$('[data-k]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+    const read = () => ({ ...e, title: $('#e-t', sh).value.trim().slice(0, 60), kind, date: $('#e-d', sh).value, repeat: $('#e-r', sh).value, start: $('#e-s', sh).value, end: $('#e-e', sh).value, room: $('#e-room', sh).value.trim().slice(0, 40), grp: g });
+    $('#e-back', sh).onclick = () => { view = 'list'; draw(sh); };
+    $('#e-ok', sh).onclick = () => { const v = read(); if (!v.title) return toast('Donne un titre'); if (!v.date) return toast('Choisis une date'); if (cur) Object.assign(cur, v); else c.events.push(v); dirty = true; Sound.play('success'); view = 'list'; draw(sh); };
+    const dp = $('#e-dup', sh); if (dp) dp.onclick = () => { const v = read(); c.events.push({ ...v, id: uid() }); dirty = true; cur = c.events[c.events.length - 1]; toast('Copie créée : change la date ou les groupes'); draw(sh); };
+    const dl = $('#e-del', sh); if (dl) dl.onclick = () => { c.events = c.events.filter(x => x !== cur); dirty = true; view = 'list'; draw(sh); };
+  };
+  openModal('', draw);
+}
+async function leaveClass(id) {
+  const s = get(), c = s.classes[id]; if (!c) return;
+  if (!confirm(c.owner === s.profile.handle ? `Retirer ${c.code} de cet appareil ? (la classe reste en ligne pour ses membres)` : `Quitter ${c.code} ?`)) return;
+  if (c.owner !== s.profile.handle) api.classLeave(id).catch(() => {});
+  c.use = false; syncClassToSched(c); delete s.classes[id]; save(); render();
+}
+function renderClassesTab() {
+  const s = get(), me = s.profile.handle, list = myClasses();
+  return `<div class="feed">${tipHTML('classes', "📅 <b>Classes</b> : l'emploi du temps de ta classe, fait une fois et partagé. Chacun choisit son groupe, les cours en commun (ex. B1 + B2 ou toute la classe) arrivent chez tous ceux concernés.")}
+  ${updBanner()}
+  <div class="row" style="flex-wrap:wrap;margin:10px 0"><button class="btn" data-cnew>＋ Créer une classe</button><button class="btn ghost" data-cjoin>🔑 Rejoindre avec un code</button></div>
+  ${list.map(c => `<div class="glass ccard"><div class="row"><div><b class="ccode">${esc(c.code)}</b> <span class="sub">${esc(c.name || '')}</span><div class="sub">${c.owner === me ? '👑 Tu l\'as créée' : 'par @' + esc(c.owner)} · ${c.grp ? 'mon groupe : <b>' + esc(c.grp) + '</b>' : 'tous les groupes'} · ${evOfGroup(c).length} cours</div></div></div>
+    <label class="opt" style="margin:8px 0"><input type="checkbox" data-cuse="${c.id}" ${c.use ? 'checked' : ''} style="width:auto"><span>Afficher dans mon emploi du temps</span></label>
+    <div class="row" style="flex-wrap:wrap"><button class="btn sm" data-cedit="${c.id}">${c.owner === me ? '✏️ Modifier' : '✏️ Voir / proposer'}</button><button class="btn ghost sm" data-cshare="${c.id}">📤 Partager</button><button class="btn ghost sm" data-cleave="${c.id}">${c.owner === me ? 'Retirer' : 'Quitter'}</button></div></div>`).join('') || '<div class="empty"><big>🏫</big>Aucune classe pour l\'instant.<br>Crée celle de ta promo, ou rejoins-en une depuis un post du fil.</div>'}</div>`;
+}
+// ========== SOCIAL : Fil (posts + emplois du temps + notes + votes) · Classes · Messages ==========
+const SOC_TABS = [['feed', '📰 Fil'], ['classes', '📅 Classes'], ['msg', '💬 Messages']];
+const SOC_HINT = { feed: 'Les publications des gens que tu suis, les emplois du temps partagés, et les notes et votes de tes classes.', msg: '' };
+const FEED_CATS = [['all', 'Tout'], ['class', '📅 Emplois du temps'], ['poll', '🗳 Votes'], ['note', '📝 Notes'], ['post', '💬 Posts']];
+async function loadClassFeed() {
+  if (!myClasses().length) { ui.cfeed = { notes: [], polls: [] }; ui.polls = []; return; }
+  try { ui.cfeed = await api.classFeed(); } catch { ui.cfeed = ui.cfeed || { notes: [], polls: [] }; }
+  ui.polls = ui.cfeed.polls || []; renderRail();
+}
+const meAv = () => { const me = get().profile; return `<button class="meav" data-me aria-label="Mon profil" title="Mon profil">${avatar({ emoji: me.emoji, avatar: me.avatar }, 'sm')}</button>`; };
 async function renderSocial() {
   if (ui.sTab === 'msg') return renderChat();
   const P = $('#p-social'), s = get(), me = s.profile;
-  const tabs = SOC_TABS;
-  let users = [], body = '';
-  try { users = await api.users(); } catch { /* hors-ligne */ }
-  const stories = `<div class="stories"><div class="story" data-user="${esc(me.handle)}">${avatar({ emoji: me.emoji, avatar: me.avatar, me: 1 }, 'me')}Moi</div>${users.filter(u => u.handle !== me.handle).map(u => `<div class="story" data-user="${esc(u.handle)}">${avatar(u)}@${esc(u.handle)}</div>`).join('')}</div>`;
-  if (ui.sTab === 'feed') {
-    let posts = []; try { posts = await api.feed(); } catch (er) { body = `<div class="empty"><big>📡</big>Impossible de charger le fil.<br>${esc(er.message)}</div>`; }
-    body = body || `<div class="feed">${posts.map(postHTML).join('') || '<div class="empty"><big>🌱</big>Aucune publication.</div>'}</div>`;
-  } else if (ui.sTab === 'votes') {
-    await loadPolls();
-    body = `<div class="feed"><div class="sub" style="margin-bottom:10px">Les votes de tes classes / groupes (emplois du temps copiés).</div>${ui.polls.map(pollHTML).join('') || '<div class="empty"><big>🗳</big>Aucun vote. Copie l\'emploi du temps de quelqu\'un ou lance une question depuis un cours.</div>'}</div>`;
-  } else if (ui.sTab === 'post') {
-    const n = s.events.filter(e => e.cat === 'pro' && !e.source).length;
-    body = `<div class="feed"><div class="field"><label>Message</label><textarea id="po-t" placeholder="Partage quelque chose…"></textarea></div><div class="row"><button class="btn ghost sm" id="po-img">📷 Ajouter des photos</button><span class="sub">3 maximum</span></div><div class="thumbs" id="po-th">${thumbsHTML()}</div><label class="chip" style="display:inline-flex;gap:8px;margin-bottom:12px"><input id="po-s" type="checkbox" style="width:auto"> 📅 Joindre mon emploi du temps pro (${n} cours) — les autres pourront le télécharger</label><br><button class="btn" id="po-go">Publier</button></div>`;
-  } else body = profileHTML(me);
-  P.innerHTML = topbar('Social', pills(tabs, ui.sTab, 'st')) + (ui.sTab === 'me' ? '' : stories) + `<div class="glass panel"><div class="scroll">${body}</div></div>`;
+  let body = '';
+  if (ui.sTab === 'classes') body = renderClassesTab();
+  else {
+    let users = [], posts = [], err = '';
+    await Promise.all([api.users().then(u => users = u).catch(() => {}), api.feed().then(p => posts = p).catch(er => err = er.message), loadClassFeed()]);
+    const cf = ui.cfeed || { notes: [], polls: [] }, cat = ui.fCat || 'all';
+    const items = [
+      ...posts.map(p => ({ k: p.type === 'class' ? 'class' : 'post', t: p.t, code: p.payload?.code, h: postHTML(p) })),
+      ...cf.notes.map(n => ({ k: 'note', t: n.t, code: n.code, h: cnoteHTML(n) })),
+      ...cf.polls.map(p => ({ k: 'poll', t: p.t, code: p.code, h: pollHTML(p) })),
+    ].sort((a, b) => b.t - a.t).filter(x => cat === 'all' || x.k === cat || (cat.startsWith('c:') && x.code === cat.slice(2)));
+    const codes = [...new Set(myClasses().map(c => c.code))];
+    const people = users.filter(u => u.handle !== me.handle);
+    body = `<div class="feed">${tipHTML('feed', SOC_HINT.feed)}
+    ${people.length ? `<div class="stitle">Personnes <span class="sub">— touche quelqu'un pour le suivre</span></div><div class="stories">${people.map(u => `<div class="story" data-user="${esc(u.handle)}">${avatar(u)}@${esc(u.handle)}${u.followed ? '<small>✓ suivi</small>' : ''}</div>`).join('')}</div>` : ''}
+    ${updBanner()}
+    <div class="fcats">${[...FEED_CATS, ...codes.map(c => ['c:' + c, '🏫 ' + esc(c)])].map(([k, l]) => `<button class="pill sm ${cat === k ? 'on' : ''}" data-fc="${k}">${l}</button>`).join('')}</div>
+    ${err ? `<div class="empty"><big>📡</big>Impossible de charger le fil.<br>${esc(err)}</div>` : items.map(x => x.h).join('') || `<div class="empty"><big>🌱</big>Rien ici pour l'instant.<br>${cat === 'all' ? 'Suis des personnes ou rejoins une classe, puis publie avec ＋.' : 'Aucun élément dans cette catégorie.'}</div>`}</div>
+`;
+  }
+  P.innerHTML = topbar('Social', pills(SOC_TABS, ui.sTab, 'st') + meAv()) + `<div class="glass panel"><div class="scroll">${body}</div>${ui.sTab === 'feed' ? '<button class="fab" data-compose aria-label="Publier">＋</button>' : ''}</div>`;
   bindVotes(P);
 }
 const thumbsHTML = () => ui.postImgs.map((u, i) => `<div><img src="${u}" alt=""><button data-rmimg="${i}" aria-label="Retirer">✕</button></div>`).join('');
 function postHTML(p) {
-  const tt = p.type === 'schedule' ? `<div class="miniTT">${(p.payload || []).slice(0, 6).map(e => `<div><b>${esc(e.title)}</b><span>${DAYS[(parse(e.date).getDay() + 6) % 7]} ${e.start || ''}</span></div>`).join('')}${(p.payload || []).length > 6 ? `<div class="sub">+ ${p.payload.length - 6} autres…</div>` : ''}</div>` : '';
-  return `<div class="post" data-post="${p.id}"><div class="head" data-user="${esc(p.author.handle)}" style="cursor:pointer">${avatar(p.author, 'sm')}<b>@${esc(p.author.handle)}</b><span class="sub">${timeAgo(p.t)}</span></div><div>${esc(p.caption)}</div>${p.images?.length ? `<div class="pimgs n${p.images.length}">${p.images.map(u => `<img src="${u}" alt="" data-zoom>`).join('')}</div>` : ''}${tt}<div class="acts"><button class="heart ${p.liked ? 'on' : ''}" data-like>${p.liked ? '❤️' : '🤍'}</button><span>${p.likes}</span>${p.type === 'schedule' ? '<button class="btn sm" data-dl style="margin-left:auto">⬇ Télécharger</button>' : ''}</div></div>`;
+  const c = p.type === 'class' ? p.payload : null, joined = c && get().classes[c.classId];
+  const card = c ? `<div class="ttcard"><div class="ttc-h">📅 <b>${esc(c.code)}</b>${c.name ? ' · ' + esc(c.name) : ''}</div><div class="sub">Groupes : ${(c.groups || []).map(esc).join(' · ')} · ${c.n} cours · créée par @${esc(c.owner)}</div>${joined ? `<span class="chip">✓ Dans tes classes (${esc(joined.grp || 'tous')})</span>` : `<button class="btn sm" data-join="${esc(c.classId)}">⬇ Rejoindre et choisir mon groupe</button>`}</div>` : '';
+  return `<div class="post" data-post="${p.id}"><div class="head" data-user="${esc(p.author.handle)}" style="cursor:pointer">${avatar(p.author, 'sm')}<b>@${esc(p.author.handle)}</b><span class="sub">${timeAgo(p.t)}</span></div>${p.caption ? `<div>${esc(p.caption)}</div>` : ''}${p.images?.length ? `<div class="pimgs n${p.images.length}">${p.images.map(u => `<img src="${u}" alt="" data-zoom>`).join('')}</div>` : ''}${card}<div class="acts"><button class="heart ${p.liked ? 'on' : ''}" data-like>${p.liked ? '❤️' : '🤍'}</button><span>${p.likes}</span></div></div>`;
 }
+const cnoteHTML = n => `<div class="post cnote"><div class="head" data-user="${esc(n.author)}" style="cursor:pointer"><b>📝 @${esc(n.author)}</b><span class="sub">${timeAgo(n.t)}</span></div><div class="sub">🏫 ${esc(n.code)} · pour ${esc(scopeOf(n.scope))}${n.eventKey ? ' · cours : ' + esc(n.eventKey) : ''}</div><div style="margin-top:6px;white-space:pre-wrap">${esc(n.text)}</div></div>`;
 const timeAgo = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `il y a ${Math.max(m, 1)} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
-function profileHTML(me) {
-  const s = get();
-  return `<div class="feed" style="text-align:center"><button data-avatar style="display:block;margin:0 auto 6px" aria-label="Changer la photo">${avatar({ emoji: me.emoji, avatar: me.avatar }, 'big')}</button><button class="btn ghost sm" data-avatar>📷 Changer ma photo</button><h2 style="margin-top:10px">@${esc(me.handle)}</h2><p class="sub">${s.events.filter(e => e.cat === 'pro' && !e.source).length} cours · ${s.notes.length} notes</p><br>
-  <div style="text-align:left"><h3>Confidentialité</h3><label class="opt" style="cursor:pointer"><input type="checkbox" id="sh-pro" ${s.settings.shareProf ? 'checked' : ''} style="width:auto"><span><b>Autoriser la copie de mon emploi du temps pro</b><br><small>Les autres pourront le copier (ex. même école).</small></span></label></div></div>`;
+// publier : post, emploi du temps de classe, note de classe ou vote de classe
+function composer(kind = 'post', classId) {
+  const cl = myClasses(); let k = kind;
+  const draw = sh => {
+    const csel = `<div class="field"><label>Classe</label><select id="k-c">${cl.map(c => `<option value="${c.id}" ${c.id === classId ? 'selected' : ''}>${esc(c.code)}${c.name ? ' — ' + esc(c.name) : ''}</option>`).join('')}</select></div>`;
+    const scope = () => { const c = get().classes[$('#k-c', sh)?.value || classId] || cl[0]; return c ? `<div class="field"><label>Visible par</label><div class="gchips" id="k-g"><button class="gchip on" data-gg="*">👥 Toute la classe</button>${c.groups.map(g => `<button class="gchip" data-gg="${esc(g)}">${esc(g)}</button>`).join('')}</div><small class="sub">Seuls ces groupes verront ${k === 'poll' ? 'le vote' : 'la note'}.</small></div>` : ''; };
+    const needClass = k !== 'post' && !cl.length;
+    sh.innerHTML = `<h2>＋ Publier</h2><div class="gchips" style="margin:10px 0 14px">${[['post', '💬 Post'], ['class', '📅 Emploi du temps'], ['note', '📝 Note de classe'], ['poll', '🗳 Vote de classe']].map(([x, l]) => `<button class="gchip ${k === x ? 'on' : ''}" data-kk="${x}">${l}</button>`).join('')}</div>
+    ${needClass ? '<div class="empty" style="padding:14px"><big>🏫</big>Il faut d\'abord créer ou rejoindre une classe (onglet 📅 Classes).</div>' :
+      k === 'post' ? `<div class="field"><label>Message</label><textarea id="k-t" placeholder="Partage quelque chose…"></textarea></div><div class="row"><button class="btn ghost sm" id="po-img">📷 Photos</button><span class="sub">3 maximum</span></div><div class="thumbs" id="po-th">${thumbsHTML()}</div>` :
+      k === 'class' ? `${csel}<div class="field"><label>Message (facultatif)</label><input id="k-t" placeholder="Voici l'EDT de notre promo, choisissez votre groupe"></div><p class="sub">Tes abonnés pourront rejoindre la classe et choisir leur groupe. On ne peut plus copier un emploi du temps depuis un profil : tout passe par ces posts.</p>` :
+      `${csel}${scope()}<div class="field"><label>${k === 'poll' ? 'Question' : 'Note'}</label>${k === 'poll' ? '<input id="k-t" placeholder="On a besoin des EPI demain ?">' : '<textarea id="k-t" placeholder="Ex : apportez la calculatrice pour le TD"></textarea>'}</div><div class="field"><label>Cours concerné (facultatif)</label><input id="k-e" placeholder="Ex : TP Topographie"></div>`}
+    <div class="row" style="margin-top:12px">${needClass ? '' : '<button class="btn" id="k-ok">Publier</button>'}<button class="btn ghost" id="k-x">Annuler</button></div>`;
+    $$('[data-kk]', sh).forEach(b => b.onclick = () => { k = b.dataset.kk; draw(sh); });
+    $('#k-x', sh).onclick = closeModal;
+    const kc = $('#k-c', sh); if (kc && (k === 'note' || k === 'poll')) kc.onchange = () => { classId = kc.value; draw(sh); };
+    let g = ['*']; const kg = $('#k-g', sh); if (kg) kg.onclick = e => { const b = e.target.closest('[data-gg]'); if (!b) return; const x = b.dataset.gg; if (x === '*') g = ['*']; else { g = g.filter(y => y !== '*'); g = g.includes(x) ? g.filter(y => y !== x) : [...g, x]; if (!g.length) g = ['*']; } $$('[data-gg]', sh).forEach(y => y.classList.toggle('on', g.includes(y.dataset.gg))); };
+    const im = $('#po-img', sh); if (im) im.onclick = async () => { const room = 3 - ui.postImgs.length; if (room <= 0) return toast('3 photos maximum'); for (const f of (await pickImages(true)).slice(0, room)) { try { ui.postImgs.push(await fileToDataUrl(f)); } catch (er) { toast(er.message); } } $('#po-th', sh).innerHTML = thumbsHTML(); };
+    $('#po-th', sh)?.addEventListener('click', e => { const rm = e.target.closest('[data-rmimg]'); if (rm) { ui.postImgs.splice(+rm.dataset.rmimg, 1); $('#po-th', sh).innerHTML = thumbsHTML(); } });
+    const ok = $('#k-ok', sh); if (ok) ok.onclick = async () => {
+      const text = ($('#k-t', sh)?.value || '').trim(), cid = $('#k-c', sh)?.value, ek = ($('#k-e', sh)?.value || '').trim();
+      try {
+        if (k === 'post') { if (!text && !ui.postImgs.length) return toast('Écris un message ou ajoute une photo'); await api.post({ type: 'text', caption: text, images: ui.postImgs.slice() }); ui.postImgs = []; ui.fCat = 'post'; }
+        else if (k === 'class') { await api.post({ type: 'class', classId: cid, caption: text }); ui.fCat = 'class'; }
+        else if (k === 'note') { if (!text) return toast('Écris la note'); await api.classNote(cid, g, ek, text); ui.fCat = 'note'; }
+        else { if (!text) return toast('Écris la question'); await api.classPoll(cid, g, ek, text); ui.fCat = 'poll'; }
+      } catch (er) { return toast('Échec : ' + er.message); }
+      Sound.play('success'); closeModal(); ui.tab === 'social' ? (ui.sTab = 'feed', renderSocial()) : (go('social'), ui.sTab = 'feed', renderSocial());
+    };
+  };
+  openModal('', draw);
+}
+function profileSheet() {
+  const s = get(), me = s.profile;
+  openModal(`<div style="text-align:center"><button data-avatar style="display:block;margin:0 auto 6px" aria-label="Changer la photo">${avatar({ emoji: me.emoji, avatar: me.avatar }, 'big')}</button><button class="btn ghost sm" data-avatar>📷 Changer ma photo</button><h2 style="margin-top:10px">@${esc(me.handle)}</h2>
+  <p class="sub">${myClasses().length} classe${myClasses().length > 1 ? 's' : ''} · ${s.events.filter(e => e.cat === 'pro').length} cours · ${s.notes.length} notes</p><br>
+  <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn ghost sm" id="pf-cl">📅 Mes classes</button><button class="btn ghost sm" id="pf-set">⚙️ Compte et réglages</button><button class="btn ghost sm" id="pf-x">Fermer</button></div></div>`, sh => {
+    $$('[data-avatar]', sh).forEach(b => b.onclick = async () => { await changeAvatar(); closeModal(); profileSheet(); });
+    $('#pf-cl', sh).onclick = () => { closeModal(); ui.sTab = 'classes'; renderSocial(); };
+    $('#pf-set', sh).onclick = () => { closeModal(); go('settings'); };
+    $('#pf-x', sh).onclick = closeModal;
+  });
 }
 $('#p-social').addEventListener('click', async e => {
   const t = e.target;
   if (chatClick(t)) return;
   const st = t.closest('[data-st]'); if (st) { ui.sTab = st.dataset.st; Sound.play('swoosh'); return renderSocial(); }
+  if (t.closest('[data-me]')) return profileSheet();
+  const tx = t.closest('[data-tipx]'); if (tx) { const st = get().settings; st.tipsOff = [...(st.tipsOff || []), tx.dataset.tipx]; save(); return renderSocial(); }
+  const fc = t.closest('[data-fc]'); if (fc) { ui.fCat = fc.dataset.fc; Sound.play('tap'); return renderSocial(); }
+  if (t.closest('[data-compose]')) return composer('post');
+  if (t.closest('[data-ups]')) return updatesSheet();
+  const j = t.closest('[data-join]'); if (j) return joinClassFlow(j.dataset.join);
   const u = t.closest('[data-user]'); if (u) return userSheet(u.dataset.user);
   const like = t.closest('[data-like]'); if (like) { const id = like.closest('[data-post]').dataset.post; Sound.play('pop'); try { await api.like(id); } catch (er) { return toast(er.message); } return renderSocial(); }
-  const dl = t.closest('[data-dl]'); if (dl) { const id = dl.closest('[data-post]').dataset.post; const posts = await api.feed(); const p = posts.find(x => x.id === id); return importSchedule(p.payload, p.author.handle); }
-  if (t.closest('[data-avatar]')) return changeAvatar();
   const z = t.closest('[data-zoom]'); if (z) return openModal(`<img class="bigimg" src="${z.src}" alt="">`);
-  const rm = t.closest('[data-rmimg]'); if (rm) { ui.postImgs.splice(+rm.dataset.rmimg, 1); $('#po-th').innerHTML = thumbsHTML(); return; }
-  if (t.closest('#po-img')) { const room = 3 - ui.postImgs.length; if (room <= 0) return toast('3 photos maximum'); const fs = (await pickImages(true)).slice(0, room); for (const f of fs) { try { ui.postImgs.push(await fileToDataUrl(f)); } catch (er) { toast(er.message); } } $('#po-th').innerHTML = thumbsHTML(); Sound.play('pop'); return; }
-  if (t.closest('#po-go')) return doPost();
-  if (t.id === 'sh-pro') { get().settings.shareProf = t.checked; save(); await syncShare(); toast(t.checked ? 'Copie autorisée ✓' : 'Copie désactivée'); }
+  if (t.closest('[data-cnew]')) return classEditor(null);
+  if (t.closest('[data-cjoin]')) { const code = (prompt('Code de la classe (donné par la personne qui l\'a créée) :') || '').trim().toLowerCase(); if (code) joinClassFlow(code); return; }
+  const ce = t.closest('[data-cedit]'); if (ce) return classEditor(ce.dataset.cedit);
+  const cs = t.closest('[data-cshare]'); if (cs) return composer('class', cs.dataset.cshare);
+  const cl = t.closest('[data-cleave]'); if (cl) return leaveClass(cl.dataset.cleave);
+  const cu = t.closest('[data-cuse]'); if (cu) { const c = get().classes[cu.dataset.cuse]; c.use = cu.checked; syncClassToSched(c); save(); toast(c.use ? `${c.code} ajoutée à ton emploi du temps` : `${c.code} retirée de ton emploi du temps`); }
 });
-async function doPost() {
-  const caption = $('#po-t').value.trim(), sched = $('#po-s').checked, images = ui.postImgs.slice(); if (!caption && !sched && !images.length) return toast('Écris un message ou ajoute une photo');
-  const payload = sched ? get().events.filter(e => e.cat === 'pro' && !e.source).map(({ title, date, start, end, repeat, need }) => ({ id: uid(), cat: 'pro', title, date, start, end, repeat, need })) : undefined;
-  try { await api.post({ type: sched ? 'schedule' : 'text', caption: caption || (sched ? 'Mon emploi du temps 📅' : ''), payload, images }); ui.postImgs = []; Sound.play('success'); ui.sTab = 'feed'; renderSocial(); } catch (er) { toast('Échec : ' + er.message); }
-}
-function importSchedule(list, handle) {
-  const s = get(); s.events = s.events.filter(e => e.source !== handle);
-  (list || []).forEach(e => s.events.push({ ...e, id: uid(), cat: 'pro', source: handle }));
-  save(); Sound.play('success'); toast(`📅 Emploi du temps de @${handle} ajouté (${(list || []).length} cours)`); loadPolls();
+async function changeAvatar() {
+  const [f] = await pickImages(false); if (!f) return;
+  try { const p = get().profile; p.avatar = await fileToDataUrl(f, 192, 0.8, true, 40000); p.avatarSynced = false; saveNow(); Sound.play('success'); await ensureAccount(); render(); } catch (er) { toast(er.message); }
 }
 async function userSheet(h) {
-  const me = get().profile; if (h === me.handle) { ui.sTab = 'me'; return renderSocial(); }
+  const me = get().profile; if (h === me.handle) return profileSheet();
   let u; try { u = await api.user(h); } catch (er) { return toast(er.message); }
-  openModal(`<div style="text-align:center"><div style="width:92px;margin:0 auto 10px">${avatar(u, 'big')}</div><h2>@${esc(u.handle)}</h2><p class="sub">${u.followers} abonné${u.followers > 1 ? 's' : ''} · ${lastSeen(u)}</p><br>
-  <div class="row" style="justify-content:center"><button class="btn ${u.followed ? 'ghost' : ''}" id="u-f">${u.followed ? 'Abonné ✓' : 'Suivre'}</button>${u.canCopy ? '<button class="btn" id="u-c">📅 Copier son emploi du temps pro</button>' : '<span class="chip">🔒 emploi du temps non partagé</span>'}</div></div>`, sh => {
+  openModal(`<div style="text-align:center"><div style="width:92px;margin:0 auto 10px">${avatar(u, 'big')}</div><h2>@${esc(u.handle)}</h2><p class="sub">${u.followers} abonné${u.followers > 1 ? 's' : ''}${u.followed ? ' · ' + lastSeen(u) : ''}</p>
+  <p class="sub" style="max-width:320px;margin:8px auto">${u.followed ? 'Vous pouvez vous écrire. Si cette personne te suit aussi, vous êtes amis : vous pouvez vous proposer des modifications d\'emploi du temps de classe.' : 'Suis cette personne pour voir ses publications et lui écrire.'}</p><br>
+  <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn ${u.followed ? 'ghost' : ''}" id="u-f">${u.followed ? 'Abonné ✓' : 'Suivre'}</button>${u.followed ? '<button class="btn ghost" id="u-m">💬 Écrire</button>' : ''}<button class="btn ghost" id="u-x">Fermer</button></div></div>`, sh => {
     $('#u-f', sh).onclick = async () => { const r = await api.follow(h); Sound.play('pop'); toast(r.followed ? 'Abonné ✓' : 'Désabonné'); closeModal(); renderSocial(); };
-    const c = $('#u-c', sh); if (c) c.onclick = async () => { try { importSchedule(await api.copySchedule(h), h); closeModal(); } catch (er) { toast(er.message); } };
+    const m = $('#u-m', sh); if (m) m.onclick = () => { closeModal(); ui.sTab = 'msg'; ui.conv = 'dm:' + [me.handle, h].sort().join(':'); renderSocial(); };
+    $('#u-x', sh).onclick = closeModal;
   });
 }
 
@@ -843,7 +1113,7 @@ const bgSave = () => { const s = get(); s.settings.bg = s.settings.bg || {}; app
 $('#p-settings').addEventListener('change', e => { const t = e.target; if (t.id === 'bg-pat' || t.id === 'bg-sty') { const s = get(); s.settings.bg = s.settings.bg || {}; s.settings.bg[t.id === 'bg-pat' ? 'pattern' : 'style'] = t.value; Sound.play('pop'); } if (t.id === 'bg-pat' || t.id === 'bg-sty') bgSave(); });
 $('#p-settings').addEventListener('click', async e => {
   if (e.target.closest('#upd-check')) return doUpdateCheck(false);
-  if (e.target.closest('#upd-dl')) return updInfo?.url && openExternal(updInfo.url);
+  if (e.target.closest('#upd-dl')) { if (!updInfo?.url) return; openExternal(updInfo.url); toast(/android/i.test(navigator.userAgent) ? 'Téléchargement lancé dans ton navigateur : ouvre le fichier .apk une fois fini pour installer' : 'Téléchargement lancé : ouvre le fichier une fois fini pour installer'); return; }
   if (e.target.closest('#acc-sync')) { await Sync.tick(); const st = $('#acc-st'); if (st) st.textContent = syncLabel(); return toast(Sync.status === 'ok' ? 'Synchronisé ✓' : syncLabel()); }
   if (e.target.closest('#acc-out')) { if (confirm("Se déconnecter ? Les données de cet appareil seront effacées (elles restent sur ton compte).")) { localStorage.clear(); indexedDB.deleteDatabase('re-uuind-docs'); location.reload(); } return; }
   if (e.target.closest('#acc-setpw')) { const pw = $('#acc-pw').value; if (pw.length < 6) return toast('6 caractères minimum'); const p = get().profile; p.pwk = await derivePw(p.handle, pw); try { await api.register(p.handle, p.emoji, p.pwk); saveNow(); toast('Mot de passe défini ✓'); renderSettings(); } catch (er) { p.pwk = undefined; toast(er.message); } return; }
@@ -943,7 +1213,7 @@ const convOf = c => (chat().convs[c] ||= { msgs: [], read: 0 });
 const lastT = c => { const m = chat().convs[c]?.msgs; return m?.length ? m[m.length - 1].t : 0; };
 function unreadOf(c) { const v = chat().convs[c]; return v ? v.msgs.filter(m => m.t > v.read && m.from !== get().profile.handle).length : 0; }
 function unreadTotal() { return Object.keys(chat().convs).reduce((n, c) => n + unreadOf(c), 0); }
-function socialBadge() { return !!get() && (pendingVotes() || unreadTotal() > 0); }
+function socialBadge() { return !!get() && (pendingVotes() || unreadTotal() > 0 || (ui.classUps || []).length > 0); }
 const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
 const hhmm = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const fIcon = f => /pdf/.test(f.mime) ? '📕' : /image/.test(f.mime) ? '🖼' : /word|doc/.test(f.mime) ? '📘' : /zip|rar|7z/.test(f.mime) ? '🗜' : /video/.test(f.mime) ? '🎞' : '📄';
@@ -996,7 +1266,7 @@ async function attachFile() {
   };
   i.click();
 }
-function showBlob(b, name) { const u = URL.createObjectURL(b); const a = Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }); if (!/pdf|image/.test(b.type)) a.download = name || 'fichier'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+function showBlob(b, name) { openViewer(b, name); }
 async function fetchMsgFile(m) {
   if (m.file.p2p) { if (m.from === get().profile.handle) { toast('C\'est ton envoi : il part quand l\'ami le demande.'); return null; } sigBoost = Date.now() + 120000; toast('📡 Connexion directe…'); const r = await P2P.request(m.from, m.file.id, p => toast(`Réception ${Math.round(p * 100)} %`)); return r.blob; }
   toast('Téléchargement…'); return (await downloadFile(m.file.id, p => toast(`Téléchargement ${Math.round(p * 100)} %`))).blob;
@@ -1066,7 +1336,13 @@ document.addEventListener('click', e => { const w = e.target.closest('[data-wg]'
 window.__shareIn = (text, title) => { const n = { id: uid(), mode: 'text', title: title || 'Partagé', body: text || '', created: Date.now(), quick: false }; get().notes.push(n); save(); go('notes'); openNote(n.id); toast('Note créée depuis le partage ✓'); };
 
 // ---------- compte & mises à jour (Réglages) ----------
-function openExternal(url) { const o = window.__TAURI__?.opener; if (o?.openUrl) o.openUrl(url).catch(() => window.open(url, '_blank')); else window.open(url, '_blank'); }
+async function openExternal(url) {
+  const T = window.__TAURI__;
+  // 1) côté Rust (aucune restriction de permission) — ouvre le navigateur du téléphone / PC
+  try { if (T?.core?.invoke) { await T.core.invoke('open_original', { uri: url, appName: null }); return true; } } catch { /* on essaie autre chose */ }
+  try { if (T?.opener?.openUrl) { await T.opener.openUrl(url); return true; } } catch { /* */ }
+  const w = window.open(url, '_blank'); if (!w) location.href = url; return true;
+}
 const syncLabel = () => ({ idle: 'en attente', sync: 'synchronisation…', ok: '✓ à jour', err: '⚠ ' + Sync.error })[Sync.status];
 function accountHTML(s) {
   const p = s.profile; return `<h3>Compte</h3><div class="box" style="margin-bottom:12px"><div class="mrow"><span>Connecté en tant que</span><b>@${esc(p.handle)}</b></div><div class="mrow"><span>Synchro entre appareils</span><b id="acc-st">${online() ? syncLabel() : 'serveur non configuré'}</b></div>
@@ -1090,7 +1366,7 @@ async function doUpdateCheck(silent) {
 (async function init() {
   S.load(); Sound.enabled = get().settings.sound; Sound.init(); applyBg();
   go(isLand() && get().profile.onboarded ? 'home' : 'sched');
-  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); }
+  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => ui.tab === 'sched' && renderSched()); setInterval(() => { if (!document.hidden) loadClassUpdates(); }, 120000); }
   tick(); setInterval(tick, 30000);
   Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
   { const last = +localStorage.getItem('re-uuind:updchk') || 0; if ((CONFIG.REPO || get().settings.repo) && Date.now() - last > 864e5) { localStorage.setItem('re-uuind:updchk', Date.now()); setTimeout(() => doUpdateCheck(true), 4000); } }
