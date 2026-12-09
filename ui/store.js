@@ -5,7 +5,7 @@ const DEF = () => ({
   events: [], notes: [], docs: [],
   settings: { shareProf: false, sharePerso: false, sound: true, notifs: true, apiUrl: '', bg: {} },
   sport: { body: { h: null, w: null, age: null, region: null, asian: false, goal: null }, weights: [], meals: [], water: {}, notes: [] },
-  notified: {}, imported: {}, rev: 0, syncT: 0, pushedRev: 0, chat: { convs: {}, since: 0, channels: [] },
+  notified: {}, imported: {}, rev: 0, syncT: 0, pushedRev: 0, chat: { convs: {}, since: 0, channels: [] }, classes: {}, classSeen: 0, dismissed: [],
 });
 let state;
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
