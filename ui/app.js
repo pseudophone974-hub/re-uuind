@@ -868,7 +868,7 @@ function classEditor(id) {
         if (feedsDirty && online()) { const sv2 = $('#c-save', sh); sv2.disabled = true; sv2.textContent = c.use ? '⏳ Lecture d\'ADE…' : '⏳'; const r = await api.classFeedsSet(c.id, feeds, c.use); feedsDirty = false; if (r.n) toast(`🔗 ${r.n} cours lus sur ADE`); }
         if (c.use && Object.keys(feeds).length) { const f = await api.classGet(c.id, true); Object.assign(c, { events: f.events, ver: f.ver, groups: f.groups }); }
       } catch (er) { const sv2 = $('#c-save', sh); sv2.disabled = false; sv2.textContent = '💾 Enregistrer'; return toast('Enregistrement impossible : ' + er.message); }
-      finishLocal(); dirty = false; Sound.play('success'); toast('✓ ' + c.code + ' enregistrée'); draw(sh);
+      finishLocal(); dirty = false; Sound.play('success'); toast('✓ ' + c.code + ' enregistrée'); draw(sh); if (!c.grp && c.groups.length > 1) setTimeout(() => { closeModal(); groupSheet(c.id); }, 350);
     };
     const kp = $('#c-keep', sh); if (kp) kp.onclick = async () => { readHead(); if (c.use && c.id && online()) { try { const f = await api.classGet(c.id, true); if (f.ade) Object.assign(c, { events: f.events, ver: f.ver }); } catch { /* hors ligne */ } } finishLocal(); dirty = false; Sound.play('success'); toast('✓ Gardé pour toi'); closeModal(); };
     const pr = $('#c-prop', sh); if (pr) pr.onclick = async () => { readHead(); try { await api.classPropose(c.id, c.events, $('#c-msg', sh).value.trim()); } catch (er) { return toast('Impossible : ' + er.message); } finishLocal(); dirty = false; Sound.play('success'); toast('📨 Proposition envoyée à tes amis de la classe'); closeModal(); };
@@ -922,6 +922,18 @@ async function leaveClass(id) {
   if (c.owner !== s.profile.handle) api.classLeave(id).catch(() => {});
   c.use = false; syncClassToSched(c); delete s.classes[id]; save(); render();
 }
+function groupSheet(id) {
+  const s = get(), c = s.classes[id]; if (!c) return;
+  openModal(`<h2>🔀 Mon groupe · ${esc(c.code)}</h2><p class="sub">Tu peux changer quand tu veux : tes cours se mettent à jour tout de suite.</p><br><div class="gchips" id="g-l">${c.groups.map(g => `<button class="gchip ${c.grp === g ? 'on' : ''}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}<button class="gchip ${c.grp ? '' : 'on'}" data-g="">Tous les groupes</button></div><br><div class="row"><button class="btn ghost" id="g-x">Fermer</button></div>`, sh => {
+    $('#g-x', sh).onclick = closeModal;
+    $('#g-l', sh).onclick = async e => {
+      const b = e.target.closest('[data-g]'); if (!b) return; const g = b.dataset.g || null;
+      if (g && online() && s.profile.token) { try { await api.classJoin(id, g); } catch (er) { return toast('Impossible : ' + er.message); } }
+      c.grp = g; c.askedGrp = true; syncClassToSched(c); save(); Sound.play('success'); toast(g ? 'Groupe ' + g + ' ✓' : 'Tous les groupes'); closeModal(); render();
+    };
+  });
+}
+function askGroups() { if (modalEl.classList.contains('on') || !get().profile.onboarded) return; const c = myClasses().find(x => x.use && !x.grp && !x.askedGrp && (x.groups || []).length > 1); if (c) { c.askedGrp = true; save(); groupSheet(c.id); } }
 function renderClassesTab() {
   const s = get(), me = s.profile.handle, list = myClasses();
   return `<div class="feed">${tipHTML('classes', "📅 <b>Classes</b> : l'emploi du temps de ta classe, fait une fois et partagé. Chacun choisit son groupe, les cours en commun (ex. B1 + B2 ou toute la classe) arrivent chez tous ceux concernés.")}
@@ -929,12 +941,26 @@ function renderClassesTab() {
   <div class="row" style="flex-wrap:wrap;margin:10px 0"><button class="btn" data-cnew>＋ Créer une classe</button><button class="btn ghost" data-cjoin>🔑 Rejoindre avec un code</button></div>
   ${list.map(c => `<div class="glass ccard"><div class="row"><div><b class="ccode">${esc(c.code)}</b> <span class="sub">${esc(c.name || '')}</span><div class="sub">${c.owner === me ? '👑 Tu l\'as créée' : 'par @' + esc(c.owner)} · ${c.grp ? 'mon groupe : <b>' + esc(c.grp) + '</b>' : 'tous les groupes'} · ${evOfGroup(c).length} cours</div></div></div>
     <label class="opt" style="margin:8px 0"><input type="checkbox" data-cuse="${c.id}" ${c.use ? 'checked' : ''} style="width:auto"><span>Afficher dans mon emploi du temps</span></label>
-    <div class="row" style="flex-wrap:wrap"><button class="btn sm" data-cedit="${c.id}">${c.owner === me ? '✏️ Modifier' : '✏️ Voir / proposer'}</button><button class="btn ghost sm" data-cshare="${c.id}">📤 Partager</button><button class="btn ghost sm" data-cleave="${c.id}">${c.owner === me ? 'Retirer' : 'Quitter'}</button></div></div>`).join('') || '<div class="empty"><big>🏫</big>Aucune classe pour l\'instant.<br>Crée celle de ta promo, ou rejoins-en une depuis un post du fil.</div>'}</div>`;
+    <div class="row" style="flex-wrap:wrap"><button class="btn sm" data-cedit="${c.id}">${c.owner === me ? '✏️ Modifier' : '✏️ Voir / proposer'}</button><button class="btn ghost sm" data-cgrp="${c.id}">🔀 Mon groupe</button><button class="btn ghost sm" data-cshare="${c.id}">📤 Partager</button><button class="btn ghost sm" data-cleave="${c.id}">${c.owner === me ? 'Retirer' : 'Quitter'}</button></div></div>`).join('') || '<div class="empty"><big>🏫</big>Aucune classe pour l\'instant.<br>Crée celle de ta promo, ou rejoins-en une depuis un post du fil.</div>'}</div>`;
 }
 // ========== SOCIAL : Fil (posts + emplois du temps + notes + votes) · Classes · Messages ==========
 const SOC_TABS = [['feed', '📰 Fil'], ['classes', '📅 Classes'], ['msg', '💬 Messages']];
 const SOC_HINT = { feed: 'Les publications des gens que tu suis, les emplois du temps partagés, et les notes et votes de tes classes.', msg: '' };
 const FEED_CATS = [['all', 'Tout'], ['class', '📅 Emplois du temps'], ['poll', '🗳 Votes'], ['note', '📝 Notes'], ['post', '💬 Posts']];
+// social « local d'abord » : on affiche tout de suite la dernière version gardée, puis on rafraîchit en arrière-plan
+const socCache = () => ui.soc || (ui.soc = (() => { try { return JSON.parse(localStorage.getItem('re-uuind:soc') || '{}'); } catch { return {}; } })());
+let socBusy = null;
+async function socLoad(wantData) {
+  if (!online()) return wantData ? { users: [], posts: [], err: 'Hors ligne' } : null;
+  if (!socBusy) socBusy = (async () => {
+    let users = [], posts = [], err = '';
+    await Promise.all([api.users().then(u => users = u).catch(() => { err = 'Serveur injoignable'; }), api.followReqs().then(r => ui.freqs = r).catch(() => {}), api.feed().then(p => posts = p).catch(er => err = er.message), loadClassFeed()]);
+    const n = { users, posts, freqs: ui.freqs || [], cfeed: ui.cfeed }, old = socCache(), changed = JSON.stringify(n) !== JSON.stringify({ users: old.users, posts: old.posts, freqs: old.freqs, cfeed: old.cfeed });
+    if (!err) { ui.soc = n; try { const j = JSON.stringify(n); if (j.length < 900000) localStorage.setItem('re-uuind:soc', j); } catch { /* trop gros */ } }
+    return { users, posts, err, changed: !err && changed };
+  })().finally(() => { socBusy = null; });
+  const r = await socBusy; return wantData ? r : r.changed ? r : null;
+}
 async function loadClassFeed() {
   if (!myClasses().length) { ui.cfeed = { notes: [], polls: [] }; ui.polls = []; return; }
   try { ui.cfeed = await api.classFeed(); } catch { ui.cfeed = ui.cfeed || { notes: [], polls: [] }; }
@@ -948,7 +974,12 @@ async function renderSocial() {
   if (ui.sTab === 'classes') body = renderClassesTab();
   else {
     let users = [], posts = [], err = '';
-    await Promise.all([api.users().then(u => users = u).catch(() => {}), api.followReqs().then(r => ui.freqs = r).catch(() => {}), api.feed().then(p => posts = p).catch(er => err = er.message), loadClassFeed()]);
+    const C = socCache();
+    if (C.users) { users = C.users; posts = C.posts || []; ui.freqs = C.freqs || ui.freqs || []; if (!ui.cfeed) ui.cfeed = C.cfeed; socLoad().then(r => { if (r && ui.tab === 'social' && ui.sTab === 'feed' && !document.activeElement?.matches?.('input,textarea') && !modalEl.classList.contains('on')) renderSocial(); }); }
+    else {
+      P.innerHTML = topbar('Social', pills(SOC_TABS, ui.sTab, 'st') + meAv()) + '<div class="glass panel"><div class="empty"><big>⏳</big>Chargement…</div></div>';
+      const r = await socLoad(true); users = r.users; posts = r.posts; err = r.err;
+    }
     const cf = ui.cfeed || { notes: [], polls: [] }, cat = ui.fCat || 'all';
     const items = [
       ...posts.map(p => ({ k: p.type === 'class' ? 'class' : 'post', t: p.t, code: p.payload?.code, h: postHTML(p) })),
@@ -1029,6 +1060,7 @@ $('#p-social').addEventListener('click', async e => {
   if (t.closest('[data-compose]')) return composer('post');
   if (t.closest('[data-ups]')) return updatesSheet();
   const fq = t.closest('[data-fq]'); if (fq) { const ok = !!fq.dataset.ok; fq.disabled = true; return api.answerReq(fq.dataset.fq, ok).then(() => { Sound.play(ok ? 'success' : 'tap'); toast(ok ? '✓ @' + fq.dataset.fq + ' te suit maintenant' : 'Demande refusée'); ui.freqs = (ui.freqs || []).filter(q => q.handle !== fq.dataset.fq); renderSocial(); }).catch(er => toast(er.message)); }
+  const cg = t.closest('[data-cgrp]'); if (cg) return groupSheet(cg.dataset.cgrp);
   const j = t.closest('[data-join]'); if (j) return joinClassFlow(j.dataset.join);
   const u = t.closest('[data-user]'); if (u) return userSheet(u.dataset.user);
   const like = t.closest('[data-like]'); if (like) { const id = like.closest('[data-post]').dataset.post; Sound.play('pop'); try { await api.like(id); } catch (er) { return toast(er.message); } return renderSocial(); }
@@ -1578,7 +1610,7 @@ let updLater = '';
 (async function init() {
   S.load(); Sound.enabled = get().settings.sound; Sound.init(); applyBg();
   go(isLand() && get().profile.onboarded ? 'home' : 'sched');
-  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => ui.tab === 'sched' && renderSched()); syncIcs(); setInterval(() => { if (!document.hidden) { loadClassUpdates(); syncIcs(); } }, 120000); }
+  if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); setTimeout(() => socLoad(), 1500); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => { askGroups(); ui.tab === 'sched' && renderSched(); }); syncIcs(); setInterval(() => { if (!document.hidden) { loadClassUpdates(); syncIcs(); } }, 120000); }
   tick(); setInterval(tick, 30000);
   Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
   if (isTauri() && (CONFIG.REPO || get().settings.repo)) { setTimeout(() => doUpdateCheck(true), 4000); setInterval(() => { if (!document.hidden) doUpdateCheck(true); }, 3 * 3600e3); }

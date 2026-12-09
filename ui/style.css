@@ -508,3 +508,6 @@ body[data-ui=ds] .fab::after{content:'＋  Ajouter';font-size:17px;font-weight:8
 body[data-ui=ds] #p-social .fab::after{content:'＋  Publier'}
 body[data-ui=ds] #p-sport .fab::after{content:'＋  Ajouter'}
 body[data-ui=ds] .info{border-radius:0;border:0;border-top:2px solid var(--bezel);box-shadow:none}
+body[data-ui=ds] .editor{background:var(--panel)!important;border-radius:0}
+body[data-ui=ds] ::placeholder{color:var(--ink2);opacity:1}
+body[data-ui=ds] .editor .chip,body[data-ui=ds] .editor label{color:var(--ink)}

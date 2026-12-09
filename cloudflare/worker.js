@@ -72,7 +72,8 @@ async function refreshClassFeeds(DB, cid, force) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
+    ctx = ctx || { waitUntil: p => p };
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const url = new URL(req.url), path = url.pathname, m = req.method, DB = env.DB;
     let body = {};
@@ -85,18 +86,26 @@ export default {
       // --- comptes : pseudo + mot de passe. Le mot de passe est dérivé (PBKDF2) sur l'appareil : le serveur ne voit jamais le vrai mot de passe ---
       let mt;
       const follows = async (a, b) => !!(await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(a, b).first());
+      // anti-bot : 3 essais libres, puis attente de 1 min, 5 min, 15 min (par pseudo, et plus large par adresse)
+      const ip = req.headers.get('cf-connecting-ip') || 'x', wait = n => n >= 5 ? 900e3 : n === 4 ? 300e3 : n === 3 ? 60e3 : 0;
+      const gate = async (k, lim) => { const r = await DB.prepare('SELECT n,t FROM attempts WHERE k=?').bind(k).first(); if (!r || Date.now() - r.t > 3600e3) return 0; const left = r.t + wait(Math.max(0, r.n - lim)) - Date.now(); return left > 0 ? left : 0; };
+      const fail = async k => { const r = await DB.prepare('SELECT n,t FROM attempts WHERE k=?').bind(k).first(), n = r && Date.now() - r.t < 3600e3 ? r.n + 1 : 1; await DB.prepare('INSERT INTO attempts(k,n,t) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET n=excluded.n,t=excluded.t').bind(k, n, Date.now()).run(); };
+      const lockMsg = ms => err(`Trop d'essais. Réessaie dans ${ms >= 60e3 ? Math.ceil(ms / 60e3) + ' min' : Math.ceil(ms / 1e3) + ' s'}.`, 429);
       const newToken = async handle => { const t = rid() + rid() + rid(); await DB.prepare('INSERT INTO tokens(hash,handle,t) VALUES(?,?,?)').bind(await sha(t), handle, Date.now()).run(); return t; };
       if (path === '/register' && m === 'POST') {
         const handle = clip(body.handle, 20).toLowerCase(); if (!HANDLE.test(handle)) return err('Pseudo invalide');
         if (!HEX64.test(body.pw || '')) return err('Mot de passe invalide');
         const ex = await DB.prepare('SELECT handle,pw_hash FROM users WHERE handle=?').bind(handle).first();
-        if (ex) { if (ex.pw_hash && ex.pw_hash === await sha(body.pw)) return json({ handle, token: await newToken(handle) }); if (me === handle) { await DB.prepare('UPDATE users SET pw_hash=? WHERE handle=? AND pw_hash IS NULL').bind(await sha(body.pw), handle).run(); return json({ handle, token }); } return err('Ce pseudo est déjà pris', 409); }
+        if (ex && ex.pw_hash) { const lk = Math.max(await gate('u:' + handle, 0), await gate('ip:' + ip, 7)); if (lk) return lockMsg(lk); }
+        if (ex) { if (ex.pw_hash && ex.pw_hash === await sha(body.pw)) { await DB.prepare('DELETE FROM attempts WHERE k=?').bind('u:' + handle).run(); return json({ handle, token: await newToken(handle) }); } if (me === handle) { await DB.prepare('UPDATE users SET pw_hash=? WHERE handle=? AND pw_hash IS NULL').bind(await sha(body.pw), handle).run(); return json({ handle, token }); } if (ex.pw_hash) { await fail('u:' + handle); await fail('ip:' + ip); } return err('Ce pseudo est déjà pris', 409); }
         await DB.prepare('INSERT INTO users(handle,emoji,token_hash,created,pw_hash) VALUES(?,?,?,?,?)').bind(handle, clip(body.emoji, 8) || '🙂', '', Date.now(), await sha(body.pw)).run();
         return json({ handle, token: await newToken(handle) });
       }
       if (path === '/login' && m === 'POST') {
         const handle = clip(body.handle, 20).toLowerCase(), u = await DB.prepare('SELECT pw_hash,emoji,avatar FROM users WHERE handle=?').bind(handle).first();
-        if (!u || !HEX64.test(body.pw || '') || u.pw_hash !== await sha(body.pw)) return err('Pseudo ou mot de passe incorrect', 401);
+        const lk = Math.max(await gate('u:' + handle, 0), await gate('ip:' + ip, 7)); if (lk) return lockMsg(lk);
+        if (!u || !HEX64.test(body.pw || '') || u.pw_hash !== await sha(body.pw)) { await fail('u:' + handle); await fail('ip:' + ip); return err('Pseudo ou mot de passe incorrect', 401); }
+        await DB.prepare('DELETE FROM attempts WHERE k=?').bind('u:' + handle).run();
         return json({ handle, token: await newToken(handle), emoji: u.emoji, avatar: u.avatar });
       }
       if (path === '/ping' && m === 'POST') { need(); await DB.prepare('UPDATE users SET seen=? WHERE handle=?').bind(Date.now(), me).run(); return json({ ok: 1 }); }
@@ -246,7 +255,7 @@ export default {
         const who = need();
         const q = () => DB.prepare(`SELECT c.id,c.code,c.name,c.groups,c.owner,c.ver,c.t,m.grp,(SELECT COUNT(*) FROM cfeeds f WHERE f.class_id=c.id) ade FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=? ORDER BY c.t DESC`).bind(who, who, who).all();
         let r = await q(); const on = new Set((url.searchParams.get('on') || '').split(',').filter(Boolean)); const ad = r.results.filter(c => c.ade && on.has(c.id));
-        if (ad.length) { let ch = false; for (const c of ad.slice(0, 5)) { const x = await refreshClassFeeds(DB, c.id).catch(() => null); if (x?.changed) ch = true; } if (ch) r = await q(); }
+        if (ad.length) ctx.waitUntil((async () => { for (const c of ad.slice(0, 5)) await refreshClassFeeds(DB, c.id).catch(() => null); })());
         return json(r.results.map(c => ({ ...c, groups: JSON.parse(c.groups), ade: c.ade > 0 })));
       }
       if (path === '/ics' && m === 'GET') { need(); return new Response(await fetchIcs(url.searchParams.get('url') || ''), { headers: { ...CORS, 'content-type': 'text/calendar; charset=utf-8' } }); }
@@ -265,7 +274,7 @@ export default {
         return json({ ok: true, n: r?.n || 0 });
       }
       if ((mt = path.match(/^\/classes\/([a-z0-9]+)$/)) && m === 'GET') {
-        if (url.searchParams.get('sync')) await refreshClassFeeds(DB, clip(mt[1], 16)).catch(() => {});
+        if (url.searchParams.get('sync')) ctx.waitUntil(refreshClassFeeds(DB, clip(mt[1], 16)).catch(() => {}));
         const who = need(), c = await classOf(mt[1]); const n = await DB.prepare('SELECT COUNT(*) c FROM members WHERE class_id=?').bind(c.id).first();
         const fd = await DB.prepare('SELECT COUNT(*) c FROM cfeeds WHERE class_id=?').bind(c.id).first();
         return json({ ...c, members: n.c, myGrp: await memberOf(c.id, who) || null, mine: c.owner === who, ade: fd.c > 0 });
