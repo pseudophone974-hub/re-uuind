@@ -124,7 +124,7 @@ fn install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let q = |s: &str| s.replace('\'', "''");
         let script = format!(
-            "$ErrorActionPreference='Stop'; Start-Sleep -Seconds 2; $f=Join-Path $env:TEMP 're-uuind-setup.exe'; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile $f; Start-Process -FilePath $f -ArgumentList '/S' -Wait; Start-Process -FilePath '{}'",
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Start-Sleep -Seconds 2; $u='{}'; $f=Join-Path $env:TEMP 're-uuind-setup.exe'; Remove-Item $f -ErrorAction SilentlyContinue; try {{ & curl.exe -sSL -o $f $u }} catch {{}}; if (-not (Test-Path $f) -or (Get-Item $f).Length -lt 1000000) {{ Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $f }}; Start-Process -FilePath $f -ArgumentList '/S' -Wait; Start-Sleep -Seconds 1; Start-Process -FilePath '{}'",
             q(&url),
             q(&exe.display().to_string())
         );

@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS users(handle TEXT PRIMARY KEY, emoji TEXT, token_hash TEXT NOT NULL, share INTEGER DEFAULT 0, schedule TEXT DEFAULT '[]', created INTEGER, avatar TEXT, seen INTEGER DEFAULT 0, pw_hash TEXT);
 CREATE TABLE IF NOT EXISTS follows(follower TEXT, followee TEXT, PRIMARY KEY(follower, followee));
+CREATE TABLE IF NOT EXISTS freqs(from_u TEXT, to_u TEXT, t INTEGER, PRIMARY KEY(from_u, to_u));
 CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY, user TEXT, type TEXT, caption TEXT, payload TEXT, t INTEGER, images TEXT);
 CREATE INDEX IF NOT EXISTS posts_t ON posts(t DESC);
 CREATE TABLE IF NOT EXISTS likes(post_id TEXT, user TEXT, PRIMARY KEY(post_id, user));

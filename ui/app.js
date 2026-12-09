@@ -209,7 +209,7 @@ function homeInfo(k) {
   if (k === 'sport') { const b = s.sport.body, t = waterTarget(), w = s.sport.water[iso(today)] || 0; return `<div class="grow"><h2>🏋️ Sport</h2><div class="sub">${b.h && b.w ? `IMC ${bmiInfo(b).bmi.toFixed(1)}` : 'Configure ta taille et ton poids'}</div><ul><li>💧 ${(w / 1000).toFixed(2)} L / ${(t / 1000).toFixed(2)} L</li></ul></div>`; }
   return `<div class="grow"><h2>⚙️ Réglages</h2><div class="sub">@${esc(s.profile.handle || '…')}</div><ul><li>Partage : ${s.settings.shareProf ? 'autorisé' : 'privé'}</li></ul></div>`;
 }
-$('#p-home').innerHTML = `<div id="home-ui"><div id="h-top"></div><div class="tiles" id="tiles"><canvas id="hcv"></canvas><div class="trow" id="trow"></div></div><div class="glass info" id="home-info"></div><div class="hint"><span data-k="A">Ouvrir</span><span data-k="◀▶">Choisir (flèches ou souris)</span></div></div>`;
+$('#p-home').innerHTML = `<div id="home-ui"><div id="h-top"></div><div class="tiles" id="tiles"><canvas id="hcv"></canvas><div class="trow" id="trow"></div></div><div class="glass info" id="home-info"></div></div>`;
 const HF = Object.fromEntries(TABS.map(([k]) => [k, { f: 0, p: 0, pt: 0, l: 0, lt: 0, went: false }]));
 const homeStage = new CubeStage($('#hcv'), ICONS, () => drawHome(performance.now() / 1000)); Perf.stages.push(homeStage);
 let hRun = false, hLast = 0, hSkip = false, hPos = [];
@@ -896,7 +896,7 @@ async function renderSocial() {
   if (ui.sTab === 'classes') body = renderClassesTab();
   else {
     let users = [], posts = [], err = '';
-    await Promise.all([api.users().then(u => users = u).catch(() => {}), api.feed().then(p => posts = p).catch(er => err = er.message), loadClassFeed()]);
+    await Promise.all([api.users().then(u => users = u).catch(() => {}), api.followReqs().then(r => ui.freqs = r).catch(() => {}), api.feed().then(p => posts = p).catch(er => err = er.message), loadClassFeed()]);
     const cf = ui.cfeed || { notes: [], polls: [] }, cat = ui.fCat || 'all';
     const items = [
       ...posts.map(p => ({ k: p.type === 'class' ? 'class' : 'post', t: p.t, code: p.payload?.code, h: postHTML(p) })),
@@ -906,7 +906,8 @@ async function renderSocial() {
     const codes = [...new Set(myClasses().map(c => c.code))];
     const people = users.filter(u => u.handle !== me.handle);
     body = `<div class="feed">${tipHTML('feed', SOC_HINT.feed)}
-    ${people.length ? `<div class="stitle">Personnes <span class="sub">— touche quelqu'un pour le suivre</span></div><div class="stories">${people.map(u => `<div class="story" data-user="${esc(u.handle)}">${avatar(u)}@${esc(u.handle)}${u.followed ? '<small>✓ suivi</small>' : ''}</div>`).join('')}</div>` : ''}
+    ${(ui.freqs || []).length ? `<div class="glass freqs"><b>👋 Demandes d'abonnement</b>${ui.freqs.map(q => `<div class="freq">${avatar(q)}<span>@${esc(q.handle)}</span><button class="btn sm" data-fq="${esc(q.handle)}" data-ok="1">Accepter</button><button class="btn ghost sm" data-fq="${esc(q.handle)}">Refuser</button></div>`).join('')}</div>` : ''}
+    ${people.length ? `<div class="stitle">Personnes <span class="sub">— touche quelqu'un pour le suivre</span></div><div class="stories">${people.map(u => `<div class="story" data-user="${esc(u.handle)}">${avatar(u)}@${esc(u.handle)}${u.followed ? '<small>✓ suivi</small>' : u.pending ? '<small>⏳ demandé</small>' : ''}</div>`).join('')}</div>` : ''}
     ${updBanner()}
     <div class="fcats">${[...FEED_CATS, ...codes.map(c => ['c:' + c, '🏫 ' + esc(c)])].map(([k, l]) => `<button class="pill sm ${cat === k ? 'on' : ''}" data-fc="${k}">${l}</button>`).join('')}</div>
     ${err ? `<div class="empty"><big>📡</big>Impossible de charger le fil.<br>${esc(err)}</div>` : items.map(x => x.h).join('') || `<div class="empty"><big>🌱</big>Rien ici pour l'instant.<br>${cat === 'all' ? 'Suis des personnes ou rejoins une classe, puis publie avec ＋.' : 'Aucun élément dans cette catégorie.'}</div>`}</div>
@@ -975,6 +976,7 @@ $('#p-social').addEventListener('click', async e => {
   const fc = t.closest('[data-fc]'); if (fc) { ui.fCat = fc.dataset.fc; Sound.play('tap'); return renderSocial(); }
   if (t.closest('[data-compose]')) return composer('post');
   if (t.closest('[data-ups]')) return updatesSheet();
+  const fq = t.closest('[data-fq]'); if (fq) { const ok = !!fq.dataset.ok; fq.disabled = true; return api.answerReq(fq.dataset.fq, ok).then(() => { Sound.play(ok ? 'success' : 'tap'); toast(ok ? '✓ @' + fq.dataset.fq + ' te suit maintenant' : 'Demande refusée'); ui.freqs = (ui.freqs || []).filter(q => q.handle !== fq.dataset.fq); renderSocial(); }).catch(er => toast(er.message)); }
   const j = t.closest('[data-join]'); if (j) return joinClassFlow(j.dataset.join);
   const u = t.closest('[data-user]'); if (u) return userSheet(u.dataset.user);
   const like = t.closest('[data-like]'); if (like) { const id = like.closest('[data-post]').dataset.post; Sound.play('pop'); try { await api.like(id); } catch (er) { return toast(er.message); } return renderSocial(); }
@@ -994,9 +996,9 @@ async function userSheet(h) {
   const me = get().profile; if (h === me.handle) return profileSheet();
   let u; try { u = await api.user(h); } catch (er) { return toast(er.message); }
   openModal(`<div style="text-align:center"><div style="width:92px;margin:0 auto 10px">${avatar(u, 'big')}</div><h2>@${esc(u.handle)}</h2><p class="sub">${u.followers} abonné${u.followers > 1 ? 's' : ''}${u.followed ? ' · ' + lastSeen(u) : ''}</p>
-  <p class="sub" style="max-width:320px;margin:8px auto">${u.followed ? 'Vous pouvez vous écrire. Si cette personne te suit aussi, vous êtes amis : vous pouvez vous proposer des modifications d\'emploi du temps de classe.' : 'Suis cette personne pour voir ses publications et lui écrire.'}</p><br>
-  <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn ${u.followed ? 'ghost' : ''}" id="u-f">${u.followed ? 'Abonné ✓' : 'Suivre'}</button>${u.followed ? '<button class="btn ghost" id="u-m">💬 Écrire</button>' : ''}<button class="btn ghost" id="u-x">Fermer</button></div></div>`, sh => {
-    $('#u-f', sh).onclick = async () => { const r = await api.follow(h); Sound.play('pop'); toast(r.followed ? 'Abonné ✓' : 'Désabonné'); closeModal(); renderSocial(); };
+  <p class="sub" style="max-width:320px;margin:8px auto">${u.followed ? 'Vous pouvez vous écrire. Si cette personne te suit aussi, vous êtes amis : vous pouvez vous proposer des modifications d\'emploi du temps de classe.' : u.pending ? 'Demande envoyée : tu verras ses publications et pourras lui écrire quand elle aura accepté.' : 'Envoie une demande pour voir ses publications et lui écrire. La personne doit accepter.'}</p><br>
+  <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn ${u.followed || u.pending ? 'ghost' : ''}" id="u-f">${u.followed ? 'Abonné ✓' : u.pending ? '⏳ Demande envoyée' : 'Demander à suivre'}</button>${u.followed ? '<button class="btn ghost" id="u-m">💬 Écrire</button>' : ''}<button class="btn ghost" id="u-x">Fermer</button></div></div>`, sh => {
+    $('#u-f', sh).onclick = async () => { if (u.followed && !confirm('Se désabonner de @' + h + ' ?')) return; let r; try { r = await api.follow(h); } catch (er) { return toast(er.message); } Sound.play('pop'); toast(r.followed ? 'Abonné ✓' : r.pending ? '📨 Demande envoyée à @' + h : u.pending ? 'Demande annulée' : 'Désabonné'); closeModal(); renderSocial(); };
     const m = $('#u-m', sh); if (m) m.onclick = () => { closeModal(); ui.sTab = 'msg'; ui.conv = 'dm:' + [me.handle, h].sort().join(':'); renderSocial(); };
     $('#u-x', sh).onclick = closeModal;
   });
@@ -1425,7 +1427,7 @@ function accountHTML(s) {
   ${p.pwk ? '' : `<div class="field" style="margin-top:10px"><label>Protège ton compte avec un mot de passe</label><input id="acc-pw" type="password" placeholder="6 caractères minimum"><button class="btn sm" id="acc-setpw" style="margin-top:8px;align-self:flex-start">Définir</button></div>`}
   <div class="row" style="margin-top:10px"><button class="btn ghost sm" id="acc-sync">↻ Synchroniser maintenant</button><button class="btn ghost sm" id="acc-out">Se déconnecter</button></div><p class="sub" style="margin-top:8px">Sur un autre appareil : « J'ai déjà un compte » au premier lancement. Notes, emploi du temps, documents (≤ 25 Mo) et sport suivent.</p></div>`;
 }
-function updateHTML() { return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version installée</span><b>${esc(CONFIG.VERSION)}</b></div>${CONFIG.REPO ? '' : `<div class="field" style="margin-top:8px"><label>Dépôt GitHub des versions (ex : pseudo/re-uuind)</label><input id="upd-repo" value="${esc(get().settings.repo || '')}" placeholder="pseudo/re-uuind"></div>`}<div id="upd-res" class="sub" style="margin:8px 0"></div><button class="btn sm" id="upd-check">🔄 Vérifier les mises à jour</button></div><br>`; }
+function updateHTML() { if (!isTauri()) return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version web</span><b>${esc(CONFIG.VERSION)}</b></div><p class="sub" style="margin-top:6px">Se met à jour toute seule à chaque ouverture.</p></div><br>`; return `<h3>Mise à jour</h3><div class="box"><div class="mrow"><span>Version installée</span><b>${esc(CONFIG.VERSION)}</b></div>${CONFIG.REPO ? '' : `<div class="field" style="margin-top:8px"><label>Dépôt GitHub des versions (ex : pseudo/re-uuind)</label><input id="upd-repo" value="${esc(get().settings.repo || '')}" placeholder="pseudo/re-uuind"></div>`}<div id="upd-res" class="sub" style="margin:8px 0"></div><button class="btn sm" id="upd-check">🔄 Vérifier les mises à jour</button></div><br>`; }
 let updInfo = null;
 async function doUpdateCheck(silent) {
   const r = $('#upd-res'), repoIn = $('#upd-repo'); if (repoIn) { get().settings.repo = repoIn.value.trim(); saveNow(); }
@@ -1433,7 +1435,7 @@ async function doUpdateCheck(silent) {
   try {
     updInfo = await checkUpdate();
     if (updInfo.none) { if (r) r.textContent = "Aucune version publiée pour l'instant."; return; }
-    if (updInfo.newer) { if (r) r.innerHTML = `⬆ <b>Version ${esc(updInfo.latest)}</b> disponible.<br><button class="btn sm" id="upd-dl" style="margin-top:8px">⬇ Installer</button>`; if (!silent || get().settings.updSkip !== updInfo.latest) { if (!$('#modal.on') && get().profile.onboarded) updateSheet(updInfo); } }
+    if (updInfo.newer) { if (r) r.innerHTML = `⬆ <b>Version ${esc(updInfo.latest)}</b> disponible.<br><button class="btn sm" id="upd-dl" style="margin-top:8px">⬇ Installer</button>`; if (!silent || updLater !== updInfo.latest) { if (!$('#modal.on') && get().profile.onboarded) updateSheet(updInfo); } }
     else if (r) r.textContent = '✓ Tu as la dernière version.';
   } catch (er) { if (r) r.textContent = er.message; }
 }
@@ -1459,17 +1461,31 @@ new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nod
 
 // ---------- mise à jour : proposée toute seule au lancement ----------
 function updateSheet(u) {
-  const android = /android/i.test(navigator.userAgent), win = !android && isTauri() && /windows/i.test(navigator.userAgent);
-  openModal(`<h2>⬆️ Nouvelle version ${esc(u.latest)}</h2><p class="sub">Tu as la version ${esc(u.current)}.</p>${u.notes ? `<p style="margin:8px 0;white-space:pre-wrap">${esc(u.notes.slice(0, 300))}</p>` : ''}
-  ${android ? '<ol class="steps"><li>Touche <b>Installer</b> : le téléchargement démarre.</li><li>Ouvre le fichier <b>re-uuind-android.apk</b> quand il est fini (notification ou dossier Téléchargements).</li><li>Touche <b>Mettre à jour</b>. Tes données sont gardées.</li></ol>' : win ? '<p class="sub">L\'app se ferme, s\'installe toute seule puis se rouvre (environ 20 secondes).</p>' : ''}
-  <div class="row" style="margin-top:12px"><button class="btn" id="up-go">⬇ Installer</button><button class="btn ghost" id="up-no">Plus tard</button></div>`, sh => {
-    $('#up-no', sh).onclick = () => { get().settings.updSkip = u.latest; saveNow(); closeModal(); };
-    $('#up-go', sh).onclick = async () => {
-      if (win) { try { $('#up-go', sh).textContent = '⏳ Installation…'; await window.__TAURI__.core.invoke('install_update', { url: u.url }); return; } catch (er) { toast('Installation auto impossible, téléchargement manuel…'); } }
-      openExternal(u.url); if (!android) toast('Téléchargement lancé : ouvre le fichier une fois fini pour installer');
+  const android = /android/i.test(navigator.userAgent), win = !android && isTauri() && /windows/i.test(navigator.userAgent), native = android && window.ReUpdater;
+  let started = false;
+  openModal(`<h2>⬆️ Mise à jour ${esc(u.latest)}</h2><p class="sub">Tu as la version ${esc(u.current)}. Tes données sont gardées.</p>${u.notes ? `<p style="margin:8px 0;white-space:pre-wrap">${esc(u.notes.slice(0, 300))}</p>` : ''}
+  <div class="updbar"><i id="up-bar"></i></div><p class="sub" id="up-st">${native ? 'Téléchargement dans l\'app, puis Android te demande juste de toucher « Mettre à jour ».' : win ? 'L\'app se ferme, s\'installe toute seule puis se rouvre (environ 20 secondes).' : android ? 'Touche Installer, puis ouvre re-uuind-android.apk une fois téléchargé.' : ''}</p>
+  <div class="row" style="margin-top:12px"><button class="btn" id="up-go">⬇ Installer maintenant</button><button class="btn ghost" id="up-no">Plus tard</button></div>`, sh => {
+    const st = $('#up-st', sh), bar = $('#up-bar', sh), go = $('#up-go', sh);
+    $('#up-no', sh).onclick = () => { clearTimeout(auto); updLater = u.latest; closeModal(); };
+    const run = async () => {
+      if (started) return; started = true; clearTimeout(auto); go.disabled = true;
+      if (native) {
+        window.__updProgress = p => { if (p >= 0) { bar.style.width = p + '%'; st.textContent = `Téléchargement… ${p} %`; } if (p >= 100) st.textContent = '✓ Téléchargé : touche « Mettre à jour » dans la fenêtre d\'Android.'; };
+        window.__updNeedPerm = () => { st.innerHTML = 'Android demande une autorisation (une seule fois) : active <b>« Autoriser cette source »</b> puis reviens dans l\'app.'; };
+        window.__updError = m => { started = false; go.disabled = false; st.textContent = 'Échec du téléchargement (' + m + '). Réessaie ou vérifie ta connexion.'; };
+        st.textContent = 'Téléchargement…'; window.ReUpdater.install(u.url); return;
+      }
+      if (win) { try { st.textContent = '⏳ Téléchargement et installation… l\'app va redémarrer.'; bar.style.width = '60%'; await window.__TAURI__.core.invoke('install_update', { url: u.url }); return; } catch (er) { st.textContent = 'Installation auto impossible (' + er + '), téléchargement manuel…'; } }
+      openExternal(u.url); started = false; go.disabled = false;
     };
+    go.onclick = run;
+    // automatique : démarre tout seul après 4 s (sauf si on touche « Plus tard »)
+    const auto = (native || win) ? setTimeout(run, 4000) : 0;
+    if (auto) st.textContent += ' Démarrage automatique dans 4 s…';
   });
 }
+let updLater = '';
 
 // ---------- démarrage ----------
 (async function init() {
@@ -1478,7 +1494,8 @@ function updateSheet(u) {
   if (!get().profile.onboarded) onboarding(); else { if (ui.tab === 'home') renderHome(); ensureAccount(); loadPolls().then(() => ui.tab === 'sched' && renderSched()); loadClassUpdates().then(() => ui.tab === 'sched' && renderSched()); syncIcs(); setInterval(() => { if (!document.hidden) { loadClassUpdates(); syncIcs(); } }, 120000); }
   tick(); setInterval(tick, 30000);
   Sync.onApply = () => { Ring.update(); updateHB(); render(); }; Sync.start(); pollInbox();
-  { const last = +localStorage.getItem('re-uuind:updchk') || 0; if ((CONFIG.REPO || get().settings.repo) && Date.now() - last > 3 * 3600e3) { localStorage.setItem('re-uuind:updchk', Date.now()); setTimeout(() => doUpdateCheck(true), 4000); } }
+  if (isTauri() && (CONFIG.REPO || get().settings.repo)) { setTimeout(() => doUpdateCheck(true), 4000); setInterval(() => { if (!document.hidden) doUpdateCheck(true); }, 3 * 3600e3); }
+  if (!isTauri() && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   const beat = () => { if (!document.hidden && online() && get().profile.token) api.ping().catch(() => {}); }; beat(); setInterval(beat, 60000); document.addEventListener('visibilitychange', beat);
   if ('Notification' in window && Notification.permission === 'default' && get().profile.onboarded) { /* demandé dans Réglages */ }
   window.addEventListener('beforeunload', saveNow);

@@ -426,3 +426,7 @@ details.sec>summary small{opacity:.7;font-size:12.5px}
 .obdots{display:flex;gap:6px;justify-content:center;margin-bottom:8px}.obdots i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.3)}.obdots i.on{background:#fff;width:22px;border-radius:6px}
 .steps{margin:10px 0 0 20px;line-height:1.6}
 .btn.on{background:#fff;color:#2a2f4a}
+/* v13 demandes d'abonnement */
+.freqs{padding:12px 14px;margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
+.freq{display:flex;align-items:center;gap:8px}.freq span{flex:1;font-weight:600}.freq .av,.freq .avatar{width:34px;height:34px}
+.updbar{height:8px;border-radius:8px;background:rgba(255,255,255,.15);overflow:hidden;margin:10px 0 6px}.updbar i{display:block;height:100%;width:0;background:var(--accent,#fff);transition:width .3s}

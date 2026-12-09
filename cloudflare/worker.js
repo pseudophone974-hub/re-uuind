@@ -152,20 +152,36 @@ export default {
         return json(r.results.map(x => ({ from: x.from_user, data: JSON.parse(x.data) })));
       }
       if (path === '/users' && m === 'GET') {
-        const r = await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.share,u.seen,(SELECT COUNT(*) FROM follows f WHERE f.followee=u.handle) followers,(SELECT 1 FROM follows f WHERE f.follower=? AND f.followee=u.handle) followed FROM users u ORDER BY followers DESC, created DESC LIMIT 60').bind(me || '').all();
-        return json(r.results.map(u => ({ ...u, share: !!u.share, followed: !!u.followed, seen: u.followed || u.handle === me ? u.seen : 0 })));
+        const r = await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.share,u.seen,(SELECT COUNT(*) FROM follows f WHERE f.followee=u.handle) followers,(SELECT 1 FROM follows f WHERE f.follower=? AND f.followee=u.handle) followed,(SELECT 1 FROM freqs q WHERE q.from_u=? AND q.to_u=u.handle) pending FROM users u ORDER BY followers DESC, created DESC LIMIT 60').bind(me || '', me || '').all();
+        return json(r.results.map(u => ({ ...u, share: !!u.share, followed: !!u.followed, pending: !!u.pending, seen: u.followed || u.handle === me ? u.seen : 0 })));
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)$/)) && m === 'GET') {
         const h = mt[1], u = await DB.prepare('SELECT handle,emoji,avatar,share,seen FROM users WHERE handle=?').bind(h).first(); if (!u) return err('Introuvable', 404);
         const f = await DB.prepare('SELECT COUNT(*) c FROM follows WHERE followee=?').bind(h).first();
         const fd = me ? await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(me, h).first() : null;
-        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, canCopy: false });
+        const pd = me ? await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(me, h).first() : null;
+        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, pending: !!pd, canCopy: false });
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)\/follow$/)) && m === 'POST') {
         const h = mt[1], who = need(); if (h === who) return err('Impossible');
         const ex = await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(who, h).first();
-        if (ex) await DB.prepare('DELETE FROM follows WHERE follower=? AND followee=?').bind(who, h).run(); else await DB.prepare('INSERT INTO follows VALUES(?,?)').bind(who, h).run();
-        return json({ followed: !ex });
+        if (ex) { await DB.prepare('DELETE FROM follows WHERE follower=? AND followee=?').bind(who, h).run(); return json({ followed: false, pending: false }); }
+        if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(h).first())) return err('Introuvable', 404);
+        const pq = await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(who, h).first();
+        if (pq) { await DB.prepare('DELETE FROM freqs WHERE from_u=? AND to_u=?').bind(who, h).run(); return json({ followed: false, pending: false }); }
+        await DB.prepare('INSERT INTO freqs VALUES(?,?,?)').bind(who, h, Date.now()).run();
+        return json({ followed: false, pending: true });
+      }
+      if (path === '/me/requests' && m === 'GET') {
+        const who = need();
+        return json((await DB.prepare('SELECT q.from_u handle,q.t,u.emoji,u.avatar FROM freqs q JOIN users u ON u.handle=q.from_u WHERE q.to_u=? ORDER BY q.t DESC LIMIT 50').bind(who).all()).results);
+      }
+      if ((mt = path.match(/^\/me\/requests\/([a-z0-9_]+)$/)) && m === 'POST') {
+        const who = need(), h = mt[1];
+        const q = await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(h, who).first(); if (!q) return err('Demande introuvable', 404);
+        await DB.prepare('DELETE FROM freqs WHERE from_u=? AND to_u=?').bind(h, who).run();
+        if (body.ok) await DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(h, who).run();
+        return json({ ok: true });
       }
       if (path === '/me/avatar' && m === 'POST') {
         const who = need(); if (!okImg(body.avatar, 60000)) return err('Photo invalide ou trop lourde');
