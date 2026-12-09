@@ -8,7 +8,7 @@ const clip = (s, n) => String(s ?? '').slice(0, n);
 const HANDLE = /^[a-z0-9_]{2,20}$/;
 const MAX_SCHEDULE = 200;
 const MAX_FILE = 25 * 1024 * 1024, CHUNK = 524288, USER_QUOTA = 250 * 1024 * 1024, DAY = 86400e3;
-const HEX64 = /^[0-9a-f]{64}$/, FID = /^[a-zA-Z0-9-]{8,40}$/, CONV = /^(dm:[a-z0-9_]{2,20}:[a-z0-9_]{2,20}|ch:[a-z0-9_-]{2,24})$/;
+const HEX64 = /^[0-9a-f]{64}$/, FID = /^[a-zA-Z0-9-]{8,40}$/, CONV = /^(dm:[a-z0-9_]{2,20}:[a-z0-9_]{2,20}|ch:[a-z0-9]{12}(-[0-9]{1,2})?)$/;
 const okImg = (u, cap) => typeof u === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u) && u.length <= cap;
 
 const GRP = /^[A-Za-z0-9 _.-]{1,12}$/;
@@ -135,23 +135,37 @@ export default {
         need(); const c = await DB.prepare('SELECT data FROM fchunks WHERE fid=? AND i=?').bind(mt[1], +mt[2]).first(); if (!c) return err('Bloc introuvable', 404); return json({ d: c.data });
       }
       // --- messages : messages privés (dm:a:b) et salons (ch:nom), façon Slack ---
+      const CODE_AL = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+      const mkCode = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), v => CODE_AL[v % CODE_AL.length]).join('');
+      const codeOf = async who => { let r = await DB.prepare('SELECT code FROM fcodes WHERE handle=?').bind(who).first(); if (r) return r.code; for (let i = 0; i < 8; i++) { const c = mkCode(6); try { await DB.prepare('INSERT INTO fcodes(handle,code) VALUES(?,?)').bind(who, c).run(); return c; } catch { /* code déjà pris */ } } throw new Error('Réessaie'); };
+      const jcodeOf = async cid => { const r = await DB.prepare('SELECT code FROM cjoin WHERE class_id=?').bind(cid).first(); if (r) return r.code; for (let i = 0; i < 8; i++) { const c = mkCode(6); try { await DB.prepare('INSERT INTO cjoin(code,class_id) VALUES(?,?)').bind(c, cid).run(); return c; } catch { /* pris */ } } return ''; };
+      const shareClass = async (a, b) => !!(await DB.prepare('SELECT 1 x FROM (SELECT class_id c FROM members WHERE user=? UNION SELECT id FROM classes WHERE owner=?) p JOIN (SELECT class_id c FROM members WHERE user=? UNION SELECT id FROM classes WHERE owner=?) q ON p.c=q.c LIMIT 1').bind(a, a, b, b).first());
+      const isFriend = async (a, b) => (await follows(a, b)) && (await follows(b, a));
+      const canTalk = async (a, b) => a !== b && ((await isFriend(a, b)) || (await shareClass(a, b)));
+      const chanOk = async (who, conv) => (await myChannels(who)).includes(conv);
+      const myChannels = async who => {
+        const rows = (await DB.prepare('SELECT c.id,c.groups,c.owner,m.grp FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=?').bind(who, who, who).all()).results, out = [];
+        for (const c of rows) { out.push('ch:' + c.id); const g = JSON.parse(c.groups); g.forEach((x, i) => { if (c.owner === who || c.grp === x) out.push('ch:' + c.id + '-' + i); }); }
+        return out;
+      };
       if (path === '/messages' && m === 'POST') {
         const who = need(), conv = clip(body.conv, 60); if (!CONV.test(conv)) return err('Conversation invalide');
         if (conv.startsWith('dm:') && !conv.split(':').slice(1).includes(who)) return err('Interdit', 403);
         const text = clip(body.text, 4000), f = body.file && FID.test(body.file.id || '') ? body.file : null; if (!text.trim() && !f) return err('Message vide');
-        if (conv.startsWith('dm:')) { const other = conv.split(':').slice(1).find(x => x !== who); if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(other).first())) return err('Utilisateur introuvable', 404); if (!(await follows(who, other))) return err('Suis cette personne pour lui écrire', 403); }
+        if (conv.startsWith('dm:')) { const other = conv.split(':').slice(1).find(x => x !== who); if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(other).first())) return err('Utilisateur introuvable', 404); if (!(await canTalk(who, other))) return err("Ajoute cette personne avec son code ami pour lui écrire", 403); }
+        else if (!(await chanOk(who, conv))) return err('Discussion réservée aux membres de la classe', 403);
         const id = rid(), t = Date.now(); await DB.prepare('INSERT INTO msgs(id,conv,sender,t,text,fid,fname,fsize,fmime,p2p) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id, conv, who, t, text, f?.id || null, clip(f?.name, 120), f ? +f.size || 0 : null, clip(f?.mime, 80), f?.p2p ? 1 : 0).run();
         if (Math.random() < 0.05) await DB.prepare('DELETE FROM msgs WHERE t<?').bind(t - 90 * DAY).run();
         return json({ id, t });
       }
       if (path === '/inbox' && m === 'GET') {
-        const who = need(), since = Math.max(0, +url.searchParams.get('since') || 0), chs = (url.searchParams.get('ch') || '').split(',').filter(c => /^[a-z0-9_-]{2,24}$/.test(c)).slice(0, 30).map(c => 'ch:' + c);
+        const who = need(), since = Math.max(0, +url.searchParams.get('since') || 0), chs = await myChannels(who);
         const r = await DB.prepare(`SELECT * FROM msgs WHERE t>=? AND (conv LIKE ? OR conv LIKE ?${chs.length ? ` OR conv IN (${chs.map(() => '?').join(',')})` : ''}) ORDER BY t ASC LIMIT 300`).bind(since, `dm:${who}:%`, `dm:%:${who}`, ...chs).all();
         return json(r.results.map(x => ({ id: x.id, conv: x.conv, from: x.sender, t: x.t, text: x.text, file: x.fid ? { id: x.fid, name: x.fname, size: x.fsize, mime: x.fmime, p2p: !!x.p2p } : null })));
       }
       // --- signalisation pour les transferts directs (WebRTC) ---
       if (path === '/signal' && m === 'POST') {
-        const who = need(), to = clip(body.to, 20); if (!HANDLE.test(to)) return err('Destinataire invalide'); if (!(await follows(who, to)) && !(await follows(to, who))) return err('Interdit', 403);
+        const who = need(), to = clip(body.to, 20); if (!HANDLE.test(to)) return err('Destinataire invalide'); if (!(await canTalk(who, to))) return err('Interdit', 403);
         await DB.prepare('DELETE FROM sig WHERE t<?').bind(Date.now() - 300e3).run();
         await DB.prepare('INSERT INTO sig(to_user,from_user,t,data) VALUES(?,?,?,?)').bind(to, who, Date.now(), clip(JSON.stringify(body.data), 12000)).run(); return json({ ok: 1 });
       }
@@ -160,37 +174,28 @@ export default {
         if (r.results.length) await DB.prepare('DELETE FROM sig WHERE to_user=? AND id<=?').bind(who, r.results[r.results.length - 1].id).run();
         return json(r.results.map(x => ({ from: x.from_user, data: JSON.parse(x.data) })));
       }
-      if (path === '/users' && m === 'GET') {
-        const r = await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.share,u.seen,(SELECT COUNT(*) FROM follows f WHERE f.followee=u.handle) followers,(SELECT 1 FROM follows f WHERE f.follower=? AND f.followee=u.handle) followed,(SELECT 1 FROM freqs q WHERE q.from_u=? AND q.to_u=u.handle) pending FROM users u ORDER BY followers DESC, created DESC LIMIT 60').bind(me || '', me || '').all();
-        return json(r.results.map(u => ({ ...u, share: !!u.share, followed: !!u.followed, pending: !!u.pending, seen: u.followed || u.handle === me ? u.seen : 0 })));
+      // --- amis : on ne se trouve que par code ami ou dans une même classe. Aucune liste publique. ---
+      if (path === '/me/code' && m === 'GET') { return json({ code: await codeOf(need()) }); }
+      if (path === '/friends/add' && m === 'POST') {
+        const who = need(), code = clip(body.code, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const k = 'fa:' + who, lock = await gate(k, 5); if (lock) return lockMsg(lock);
+        const r = code.length === 6 ? await DB.prepare('SELECT f.handle,u.emoji,u.avatar FROM fcodes f JOIN users u ON u.handle=f.handle WHERE f.code=?').bind(code).first() : null;
+        if (!r) { await fail(k); return err('Code ami introuvable', 404); }
+        if (r.handle === who) return err("C'est ton propre code");
+        await DB.batch([DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(who, r.handle), DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(r.handle, who)]);
+        return json({ handle: r.handle, emoji: r.emoji, avatar: r.avatar });
+      }
+      if (path === '/friends' && m === 'GET') {
+        const who = need();
+        return json((await DB.prepare('SELECT u.handle,u.emoji,u.avatar,u.seen FROM follows a JOIN follows b ON a.followee=b.follower AND a.follower=b.followee JOIN users u ON u.handle=a.followee WHERE a.follower=? ORDER BY u.handle').bind(who).all()).results);
+      }
+      if (path === '/friends/remove' && m === 'POST') {
+        const who = need(), h = clip(body.handle, 20); await DB.batch([DB.prepare('DELETE FROM follows WHERE (follower=? AND followee=?) OR (follower=? AND followee=?)').bind(who, h, h, who)]); return json({ ok: true });
       }
       if ((mt = path.match(/^\/users\/([a-z0-9_]+)$/)) && m === 'GET') {
-        const h = mt[1], u = await DB.prepare('SELECT handle,emoji,avatar,share,seen FROM users WHERE handle=?').bind(h).first(); if (!u) return err('Introuvable', 404);
-        const f = await DB.prepare('SELECT COUNT(*) c FROM follows WHERE followee=?').bind(h).first();
-        const fd = me ? await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(me, h).first() : null;
-        const pd = me ? await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(me, h).first() : null;
-        return json({ ...u, seen: fd || me === h ? u.seen : 0, share: !!u.share, followers: f.c, followed: !!fd, pending: !!pd, canCopy: false });
-      }
-      if ((mt = path.match(/^\/users\/([a-z0-9_]+)\/follow$/)) && m === 'POST') {
-        const h = mt[1], who = need(); if (h === who) return err('Impossible');
-        const ex = await DB.prepare('SELECT 1 x FROM follows WHERE follower=? AND followee=?').bind(who, h).first();
-        if (ex) { await DB.prepare('DELETE FROM follows WHERE follower=? AND followee=?').bind(who, h).run(); return json({ followed: false, pending: false }); }
-        if (!(await DB.prepare('SELECT 1 x FROM users WHERE handle=?').bind(h).first())) return err('Introuvable', 404);
-        const pq = await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(who, h).first();
-        if (pq) { await DB.prepare('DELETE FROM freqs WHERE from_u=? AND to_u=?').bind(who, h).run(); return json({ followed: false, pending: false }); }
-        await DB.prepare('INSERT INTO freqs VALUES(?,?,?)').bind(who, h, Date.now()).run();
-        return json({ followed: false, pending: true });
-      }
-      if (path === '/me/requests' && m === 'GET') {
-        const who = need();
-        return json((await DB.prepare('SELECT q.from_u handle,q.t,u.emoji,u.avatar FROM freqs q JOIN users u ON u.handle=q.from_u WHERE q.to_u=? ORDER BY q.t DESC LIMIT 50').bind(who).all()).results);
-      }
-      if ((mt = path.match(/^\/me\/requests\/([a-z0-9_]+)$/)) && m === 'POST') {
-        const who = need(), h = mt[1];
-        const q = await DB.prepare('SELECT 1 x FROM freqs WHERE from_u=? AND to_u=?').bind(h, who).first(); if (!q) return err('Demande introuvable', 404);
-        await DB.prepare('DELETE FROM freqs WHERE from_u=? AND to_u=?').bind(h, who).run();
-        if (body.ok) await DB.prepare('INSERT OR IGNORE INTO follows VALUES(?,?)').bind(h, who).run();
-        return json({ ok: true });
+        const h = mt[1], who = need(); if (h !== who && !(await canTalk(who, h))) return err('Profil privé', 403);
+        const u = await DB.prepare('SELECT handle,emoji,avatar,seen FROM users WHERE handle=?').bind(h).first(); if (!u) return err('Introuvable', 404);
+        const fr = await isFriend(who, h); return json({ ...u, seen: fr || h === who ? u.seen : 0, friend: fr });
       }
       if (path === '/me/delete' && m === 'POST') {
         const who = need(), lk = x => '%' + x.replace(/[\\%_]/g, '\\$&') + '%';
@@ -202,9 +207,9 @@ export default {
         for (const c of (await DB.prepare('SELECT id FROM classes WHERE owner=?').bind(who).all()).results) {
           const nx = await DB.prepare('SELECT user FROM members WHERE class_id=? AND user<>? ORDER BY t LIMIT 1').bind(c.id, who).first();
           if (nx) await run('UPDATE classes SET owner=? WHERE id=?', nx.user, c.id);
-          else { await run('DELETE FROM cfeeds WHERE class_id=?', c.id); await run('DELETE FROM props WHERE class_id=?', c.id); await run('DELETE FROM cnotes WHERE class_id=?', c.id); await run('DELETE FROM members WHERE class_id=?', c.id); await run('DELETE FROM classes WHERE id=?', c.id); }
+          else { await run('DELETE FROM cfeeds WHERE class_id=?', c.id); await run('DELETE FROM props WHERE class_id=?', c.id); await run('DELETE FROM cnotes WHERE class_id=?', c.id); await run('DELETE FROM ann WHERE class_id=?', c.id); await run('DELETE FROM cjoin WHERE class_id=?', c.id); await run('DELETE FROM members WHERE class_id=?', c.id); await run('DELETE FROM classes WHERE id=?', c.id); }
         }
-        for (const [sql, ...a] of [['DELETE FROM posts WHERE user=?', who], ['DELETE FROM likes WHERE user=?', who], ['DELETE FROM votes WHERE user=?', who], ['DELETE FROM follows WHERE follower=? OR followee=?', who, who], ['DELETE FROM freqs WHERE from_u=? OR to_u=?', who, who], ['DELETE FROM members WHERE user=?', who], ['DELETE FROM cnotes WHERE user=?', who], ['DELETE FROM props WHERE author=?', who], ['DELETE FROM files WHERE owner=?', who], ['DELETE FROM msgs WHERE sender=? OR conv LIKE ? ESCAPE \'\\\' OR conv LIKE ? ESCAPE \'\\\'', who, 'dm:' + who.replace(/_/g, '\\_') + ':%', 'dm:%:' + who.replace(/_/g, '\\_')], ['DELETE FROM sig WHERE to_user=? OR from_user=?', who, who], ['DELETE FROM snap WHERE handle=?', who], ['DELETE FROM tokens WHERE handle=?', who], ['DELETE FROM users WHERE handle=?', who]]) await run(sql, ...a);
+        for (const [sql, ...a] of [['DELETE FROM posts WHERE user=?', who], ['DELETE FROM ann WHERE author=?', who], ['DELETE FROM fcodes WHERE handle=?', who], ['DELETE FROM likes WHERE user=?', who], ['DELETE FROM votes WHERE user=?', who], ['DELETE FROM follows WHERE follower=? OR followee=?', who, who], ['DELETE FROM freqs WHERE from_u=? OR to_u=?', who, who], ['DELETE FROM members WHERE user=?', who], ['DELETE FROM cnotes WHERE user=?', who], ['DELETE FROM props WHERE author=?', who], ['DELETE FROM files WHERE owner=?', who], ['DELETE FROM msgs WHERE sender=? OR conv LIKE ? ESCAPE \'\\\' OR conv LIKE ? ESCAPE \'\\\'', who, 'dm:' + who.replace(/_/g, '\\_') + ':%', 'dm:%:' + who.replace(/_/g, '\\_')], ['DELETE FROM sig WHERE to_user=? OR from_user=?', who, who], ['DELETE FROM snap WHERE handle=?', who], ['DELETE FROM tokens WHERE handle=?', who], ['DELETE FROM users WHERE handle=?', who]]) await run(sql, ...a);
         return json({ ok: true });
       }
       if (path === '/me/avatar' && m === 'POST') {
@@ -216,30 +221,6 @@ export default {
         await DB.prepare(sched ? 'UPDATE users SET share=?, schedule=? WHERE handle=?' : 'UPDATE users SET share=? WHERE handle=?').bind(...(sched ? [body.share ? 1 : 0, sched, who] : [body.share ? 1 : 0, who])).run();
         return json({ ok: true });
       }
-      // --- publications ---
-      if (path === '/feed' && m === 'GET') {
-        const who = need();
-        const r = await DB.prepare(`SELECT p.*, u.emoji, u.avatar, u.seen, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) likes, (SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user=?) liked FROM posts p JOIN users u ON u.handle=p.user WHERE p.t > ? AND (p.user=? OR p.user IN (SELECT followee FROM follows WHERE follower=?)) ORDER BY p.t DESC LIMIT 50`).bind(who, Date.now() - 48 * 3600e3, who, who).all();
-        return json(r.results.map(p => ({ id: p.id, user: p.user, type: p.type, caption: p.caption, payload: p.payload ? JSON.parse(p.payload) : undefined, images: p.images ? JSON.parse(p.images) : [], t: p.t, likes: p.likes, liked: !!p.liked, author: { handle: p.user, emoji: p.emoji, avatar: p.avatar, seen: p.seen } })));
-      }
-      if (path === '/posts' && m === 'POST') {
-        await DB.batch([DB.prepare('DELETE FROM posts WHERE t<?').bind(Date.now() - 48 * 3600e3), DB.prepare('DELETE FROM likes WHERE post_id NOT IN (SELECT id FROM posts)')]);
-        const who = need(), type = body.type === 'class' ? 'class' : 'text', caption = clip(body.caption, 500); let payload = null; const id = rid();
-        if (type === 'class') {
-          const c = await DB.prepare('SELECT id,code,name,groups,owner,data FROM classes WHERE id=?').bind(clip(body.classId, 16)).first(); if (!c) return err('Classe introuvable', 404);
-          if (c.owner !== who && !(await DB.prepare('SELECT 1 x FROM members WHERE class_id=? AND user=?').bind(c.id, who).first())) return err('Tu ne fais pas partie de cette classe', 403);
-          payload = JSON.stringify({ classId: c.id, code: c.code, name: c.name, groups: JSON.parse(c.groups), n: JSON.parse(c.data).length, owner: c.owner });
-        }
-        const images = (Array.isArray(body.images) ? body.images : []).filter(u => okImg(u, 360000)).slice(0, 3);
-        if (!caption && !images.length && type === 'text') return err('Publication vide');
-        await DB.prepare('INSERT INTO posts(id,user,type,caption,payload,t,images) VALUES(?,?,?,?,?,?,?)').bind(id, who, type, caption, payload, Date.now(), images.length ? JSON.stringify(images) : null).run();
-        return json({ id });
-      }
-      if ((mt = path.match(/^\/posts\/([a-z0-9]+)\/like$/)) && m === 'POST') {
-        const who = need(), ex = await DB.prepare('SELECT 1 x FROM likes WHERE post_id=? AND user=?').bind(mt[1], who).first();
-        if (ex) await DB.prepare('DELETE FROM likes WHERE post_id=? AND user=?').bind(mt[1], who).run(); else await DB.prepare('INSERT INTO likes VALUES(?,?)').bind(mt[1], who).run();
-        return json({ liked: !ex });
-      }
       // --- classes : emplois du temps partagés par groupe (ex. GCCB1, groupes A1 A2 B1 B2) ---
       const classOf = async id => { const c = await DB.prepare('SELECT * FROM classes WHERE id=?').bind(clip(id, 16)).first(); if (!c) throw Object.assign(new Error('Classe introuvable'), { status: 404 }); c.groups = JSON.parse(c.groups); c.events = JSON.parse(c.data); delete c.data; return c; };
       const memberOf = async (cid, who) => (await DB.prepare('SELECT grp FROM members WHERE class_id=? AND user=?').bind(cid, who).first())?.grp;
@@ -249,14 +230,50 @@ export default {
         const n = await DB.prepare('SELECT COUNT(*) c FROM classes WHERE owner=?').bind(who).first(); if (n.c >= 30) return err('30 classes maximum');
         const id = rid(), ev = cleanClassEvents(body.events, groups);
         await DB.prepare('INSERT INTO classes(id,code,name,groups,owner,data,ver,t) VALUES(?,?,?,?,?,?,1,?)').bind(id, code, clip(body.name, 80), JSON.stringify(groups), who, JSON.stringify(ev), Date.now()).run();
-        return json({ id, ver: 1 });
+        return json({ id, ver: 1, jcode: await jcodeOf(id) });
       }
       if (path === '/me/classes' && m === 'GET') {
         const who = need();
         const q = () => DB.prepare(`SELECT c.id,c.code,c.name,c.groups,c.owner,c.ver,c.t,m.grp,(SELECT COUNT(*) FROM cfeeds f WHERE f.class_id=c.id) ade FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=? ORDER BY c.t DESC`).bind(who, who, who).all();
         let r = await q(); const on = new Set((url.searchParams.get('on') || '').split(',').filter(Boolean)); const ad = r.results.filter(c => c.ade && on.has(c.id));
         if (ad.length) ctx.waitUntil((async () => { for (const c of ad.slice(0, 5)) await refreshClassFeeds(DB, c.id).catch(() => null); })());
-        return json(r.results.map(c => ({ ...c, groups: JSON.parse(c.groups), ade: c.ade > 0 })));
+        const out = []; for (const c of r.results) out.push({ ...c, groups: JSON.parse(c.groups), ade: c.ade > 0, jcode: await jcodeOf(c.id) });
+        return json(out);
+      }
+      if ((mt = path.match(/^\/join\/([A-Za-z0-9]{6})$/)) && m === 'GET') {
+        const who = need(), k = 'jn:' + who, lock = await gate(k, 5); if (lock) return lockMsg(lock);
+        const r = await DB.prepare('SELECT class_id FROM cjoin WHERE code=?').bind(mt[1].toUpperCase()).first();
+        if (!r) { await fail(k); return err('Code de classe introuvable', 404); }
+        const c = await classOf(r.class_id), n = await DB.prepare('SELECT COUNT(*) c FROM members WHERE class_id=?').bind(c.id).first(), fd = await DB.prepare('SELECT COUNT(*) c FROM cfeeds WHERE class_id=?').bind(c.id).first();
+        return json({ ...c, members: n.c, myGrp: await memberOf(c.id, who) || null, mine: c.owner === who, ade: fd.c > 0 });
+      }
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/members$/)) && m === 'GET') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who && !(await memberOf(c.id, who))) return err('Réservé aux membres', 403);
+        const r = (await DB.prepare('SELECT u.handle,u.emoji,u.avatar,m.grp FROM members m JOIN users u ON u.handle=m.user WHERE m.class_id=? ORDER BY u.handle').bind(c.id).all()).results;
+        const o = await DB.prepare('SELECT handle,emoji,avatar FROM users WHERE handle=?').bind(c.owner).first();
+        return json([...(o && !r.some(x => x.handle === o.handle) ? [{ ...o, grp: null }] : []), ...r].map(x => ({ ...x, owner: x.handle === c.owner })));
+      }
+      // --- annonces de classe : visibles seulement par l'audience choisie (toute la classe ou un groupe) ---
+      if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/ann$/)) && m === 'POST') {
+        const who = need(), c = await classOf(mt[1]); if (c.owner !== who && !(await memberOf(c.id, who))) return err('Rejoins la classe avant de publier', 403);
+        const text = clip(body.text, 1500).trim(), title = clip(body.title, 80).trim(), f = body.file && FID.test(body.file.id || '') ? body.file : null; if (!text && !f) return err('Annonce vide');
+        const id = rid(), t = Date.now();
+        await DB.prepare('INSERT INTO ann(id,class_id,scope,author,t,title,text,imp,fid,fname,fsize,fmime) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id, c.id, scopeStr(body.scope, c.groups), who, t, title, text, body.imp ? 1 : 0, f?.id || null, clip(f?.name, 120), f ? +f.size || 0 : null, clip(f?.mime, 80)).run();
+        if (Math.random() < 0.05) await DB.prepare('DELETE FROM ann WHERE t<?').bind(t - 90 * DAY).run();
+        return json({ id, t });
+      }
+      if (path === '/me/ann' && m === 'GET') {
+        const who = need(), since = Math.max(0, +url.searchParams.get('since') || 0);
+        const mem = (await DB.prepare('SELECT c.id,c.code,c.owner,m.grp FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user=? WHERE c.owner=? OR m.user=?').bind(who, who, who).all()).results, out = [];
+        for (const c of mem) {
+          const all = c.owner === who, g = ',' + (c.grp || '') + ',';
+          (await DB.prepare('SELECT * FROM ann WHERE class_id=? AND t>? ORDER BY t DESC LIMIT 60').bind(c.id, since).all()).results.filter(a => all || a.scope === '*' || a.scope.includes(g)).forEach(a => out.push({ id: a.id, classId: c.id, code: c.code, scope: a.scope, author: a.author, t: a.t, title: a.title, text: a.text, imp: !!a.imp, mine: a.author === who, canDel: a.author === who || c.owner === who, file: a.fid ? { id: a.fid, name: a.fname, size: a.fsize, mime: a.fmime } : null }));
+        }
+        return json(out.sort((x, y) => y.t - x.t).slice(0, 100));
+      }
+      if ((mt = path.match(/^\/ann\/([a-z0-9]+)\/delete$/)) && m === 'POST') {
+        const who = need(), a = await DB.prepare('SELECT a.author,c.owner FROM ann a JOIN classes c ON c.id=a.class_id WHERE a.id=?').bind(mt[1]).first(); if (!a) return err('Introuvable', 404);
+        if (a.author !== who && a.owner !== who) return err('Interdit', 403); await DB.prepare('DELETE FROM ann WHERE id=?').bind(mt[1]).run(); return json({ ok: true });
       }
       if (path === '/ics' && m === 'GET') { need(); return new Response(await fetchIcs(url.searchParams.get('url') || ''), { headers: { ...CORS, 'content-type': 'text/calendar; charset=utf-8' } }); }
       if ((mt = path.match(/^\/classes\/([a-z0-9]+)\/feeds$/)) && m === 'GET') {

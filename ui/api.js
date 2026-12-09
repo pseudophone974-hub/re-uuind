@@ -38,7 +38,9 @@ function mockDb() {
 const sv = db => localStorage.setItem(MK, JSON.stringify(db));
 const wait = v => new Promise(r => setTimeout(() => r(v), 120));
 
+const offline = () => { throw new Error('Disponible avec le compte en ligne'); };
 const mock = {
+  myCode: offline, friends: async () => [], friendAdd: offline, friendRemove: offline, joinLookup: offline, classMembers: async () => [], annList: async () => [], annPost: offline, annDel: offline,
   async register(handle, emoji, pw) {
     const db = mockDb();
     if (db.users[handle] && db.users[handle].pw && pw && db.users[handle].pw !== pw) throw new Error('Ce pseudo est déjà pris');
@@ -118,6 +120,9 @@ const real = {
   classNote: (id, scope, eventKey, text) => http(`/classes/${id}/notes`, 'POST', { scope, eventKey, text }), classFeed: () => http('/me/classfeed'),
   classPoll: (classId, scope, eventKey, question) => http('/polls', 'POST', { classId, scope, eventKey, question }),
   setAvatar: avatar => http('/me/avatar', 'POST', { avatar }),
+  myCode: () => http('/me/code'), friends: () => http('/friends'), friendAdd: code => http('/friends/add', 'POST', { code }), friendRemove: handle => http('/friends/remove', 'POST', { handle }),
+  joinLookup: code => http('/join/' + encodeURIComponent(code)), classMembers: id => http(`/classes/${id}/members`),
+  annList: since => http('/me/ann?since=' + (since || 0)), annPost: (id, o) => http(`/classes/${id}/ann`, 'POST', o), annDel: id => http(`/ann/${id}/delete`, 'POST', {}),
   setShare: (share, schedule) => http('/me/share', 'POST', { share, schedule }),
   polls: groups => http('/polls?groups=' + groups.map(encodeURIComponent).join(',')),
   createPoll: (group, eventKey, question) => http('/polls', 'POST', { group, eventKey, question }),

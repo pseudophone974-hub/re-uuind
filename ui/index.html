@@ -3,30 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#b45fc4">
+<meta name="theme-color" content="#f5f4f1">
 <title>re-uuind</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="re-uuind">
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-tab="sched" data-theme="dark" data-ui="ds">
-<div id="bg"><i></i></div>
+<body data-mode="light">
 <div id="app">
   <nav id="rail" aria-label="Navigation"></nav>
   <main>
-    <section class="page" id="p-home"></section>
-    <section class="page" id="p-sched"></section>
-    <section class="page" id="p-notes"></section>
-    <section class="page" id="p-social"></section>
+    <section class="page" id="p-today"></section>
+    <section class="page" id="p-agenda"></section>
+    <section class="page" id="p-msg"></section>
     <section class="page" id="p-sport"></section>
-    <section class="page" id="p-settings"></section>
+    <section class="page" id="p-me"></section>
   </main>
 </div>
-<button id="hbtn" hidden aria-label="Accueil" title="Accueil"><canvas></canvas></button>
 <div id="modal"><div id="sheet" role="dialog"></div></div>
 <div id="toast"></div>
 <script type="module" src="app.js"></script>
