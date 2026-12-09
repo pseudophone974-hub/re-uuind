@@ -9,10 +9,13 @@
     "android:init": "tauri android init",
     "android:dev": "tauri android dev",
     "android:build": "tauri android build --apk",
-    "api:deploy": "wrangler deploy --config cloudflare/wrangler.toml"
+    "api:deploy": "wrangler deploy --config cloudflare/wrangler.toml",
+    "vendor": "node scripts/vendor.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
-    "wrangler": "^3"
+    "wrangler": "^3",
+    "pdfjs-dist": "6.2.108",
+    "jszip": "3.10.1"
   }
 }
