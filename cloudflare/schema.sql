@@ -20,3 +20,11 @@ CREATE INDEX IF NOT EXISTS msgs_c ON msgs(conv, t);
 CREATE TABLE IF NOT EXISTS sig(id INTEGER PRIMARY KEY AUTOINCREMENT, to_user TEXT, from_user TEXT, t INTEGER, data TEXT);
 -- Mise à jour d'une base existante :
 -- ALTER TABLE users ADD COLUMN pw_hash TEXT;
+CREATE TABLE IF NOT EXISTS classes(id TEXT PRIMARY KEY, code TEXT, name TEXT, groups TEXT, owner TEXT, data TEXT, ver INTEGER, t INTEGER);
+CREATE INDEX IF NOT EXISTS classes_o ON classes(owner);
+CREATE TABLE IF NOT EXISTS members(class_id TEXT, user TEXT, grp TEXT, t INTEGER, PRIMARY KEY(class_id, user));
+CREATE INDEX IF NOT EXISTS members_u ON members(user);
+CREATE TABLE IF NOT EXISTS props(id TEXT PRIMARY KEY, class_id TEXT, author TEXT, t INTEGER, msg TEXT, data TEXT, official INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS props_c ON props(class_id, t);
+CREATE TABLE IF NOT EXISTS cnotes(id TEXT PRIMARY KEY, class_id TEXT, scope TEXT, event_key TEXT, user TEXT, t INTEGER, text TEXT);
+CREATE INDEX IF NOT EXISTS cnotes_c ON cnotes(class_id, t);
